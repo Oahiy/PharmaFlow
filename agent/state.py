@@ -9,11 +9,11 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
-    StringConstraints,
     ValidationInfo,
     model_validator,
 )
 
+from .approvals import AnalogComparison, ApprovalDecision, ApprovalInterrupt
 from .evidence.models import (
     AEComparison,
     AEIssueKind,
@@ -22,12 +22,12 @@ from .evidence.models import (
     EvidenceBatch,
     TrialTableCoverage,
 )
+from .templates import NonBlank, ScreeningTemplate
 
 type ChatMessage = Annotated[
     HumanMessage | AIMessage | ToolMessage, Field(discriminator="type")
 ]
 type TaskKind = Literal["lit", "mol"]
-NonBlank = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 AE_SUPPLEMENT_ID = "ae-supplement"
 
 
@@ -45,6 +45,7 @@ class TurnInput(TypedDict):
 
 class AgentState(TurnInput):
     summary: NotRequired[HistorySummary | None]
+    recalled_template: NotRequired[ScreeningTemplate | None]
 
 
 class Subtask(BaseModel):
@@ -124,6 +125,8 @@ class WorkerResult(BaseModel):
     messages: list[ChatMessage]
     summary: HistorySummary | None
     extraction: EvidenceBatch | None = None
+    analog_comparison: AnalogComparison | None = None
+    confirmed_template: ScreeningTemplate | None = None
 
 
 class DialogueHistory(TypedDict):
@@ -143,10 +146,14 @@ class WorkerInput(TypedDict):
     # Pending sends from before AE extraction have neither field.
     ae_query: NotRequired[AEQuery | None]
     extraction: NotRequired[EvidenceBatch | None]
+    recalled_template: NotRequired[ScreeningTemplate | None]
 
 
 class WorkerState(WorkerInput):
     result: WorkerResult
+    approval_proposal: NotRequired[ApprovalInterrupt | None]
+    approval_decision: NotRequired[ApprovalDecision]
+    analog_comparison: NotRequired[AnalogComparison]
 
 
 def merge_by_task_id(
@@ -173,6 +180,8 @@ class MultiState(TypedDict):
     ae_comparison: AEComparison | None
     ae_requested: list[str]
     ae_joined_extraction: NotRequired[EvidenceBatch | None]
+    recalled_template: NotRequired[ScreeningTemplate | None]
+    template_user_id: NotRequired[str | None]
 
 
 def results_by_task(state: MultiState) -> dict[str, WorkerResult]:

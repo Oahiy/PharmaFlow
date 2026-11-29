@@ -6,6 +6,8 @@ from uuid import uuid4
 
 from .config import AgentSettings, load_environment
 
+APPROVAL_PENDING = "会话正在等待分子改造审批。请在 Web 界面打开该会话并提交审批。"
+
 
 async def chat(settings: AgentSettings, thread_id: str, max_steps: int) -> None:
     # LangGraph reads LANGGRAPH_STRICT_MSGPACK at import time.
@@ -22,23 +24,30 @@ async def chat(settings: AgentSettings, thread_id: str, max_steps: int) -> None:
     )
     from .llm import create_extraction_llm, create_llm, create_summary_llm
     from .mcp_client import lit_env_from_process, open_mcp_tools
-    from .persistence import open_connection_pool, setup_checkpointer
+    from .persistence import open_connection_pool, setup_checkpointer, setup_store
     from .skills import load_skills
     from .state import TurnInput
 
-    def print_reply(state: TurnInput) -> None:
+    def print_reply(state: TurnInput) -> bool:
+        if "__interrupt__" in state:
+            print(APPROVAL_PENDING)
+            return False
         last_message = state["messages"][-1]
         if isinstance(last_message, ToolMessage):
             print(f"PharmaFlow> {STEP_LIMIT_MESSAGE}")
         else:
             assert isinstance(last_message, AIMessage)
             print(f"PharmaFlow> {last_message.text}")
+        return True
 
     skills = load_skills()
     model = create_llm(settings.llm)
-    thread_config: RunnableConfig = {"configurable": {"thread_id": thread_id}}
+    thread_config: RunnableConfig = {
+        "configurable": {"thread_id": thread_id, "user_id": "default"}
+    }
     async with open_connection_pool(settings.database_url.get_secret_value()) as pool:
         checkpointer = await setup_checkpointer(pool)
+        store = await setup_store(pool)
         async with open_mcp_tools(lit_env=lit_env_from_process()) as tools:
             graph = build_graph(
                 model,
@@ -48,6 +57,7 @@ async def chat(settings: AgentSettings, thread_id: str, max_steps: int) -> None:
                 summary_model=create_summary_llm(settings),
                 extraction_model=create_extraction_llm(settings),
                 skills=skills,
+                store=store,
             )
             config: RunnableConfig = {
                 **thread_config,
@@ -55,13 +65,16 @@ async def chat(settings: AgentSettings, thread_id: str, max_steps: int) -> None:
             }
             print(f"会话 ID：{thread_id}。下次可通过 --thread-id 续聊。")
             snapshot = await graph.aget_state(thread_config)
+            if snapshot.interrupts:
+                print(APPROVAL_PENDING)
+                return
             if snapshot.next:
                 print("正在从检查点恢复上一轮对话。")
-                print_reply(
-                    await graph.ainvoke(
-                        None, await resume_config(graph, thread_config, snapshot)
-                    )
+                state = await graph.ainvoke(
+                    None, await resume_config(graph, thread_config, snapshot)
                 )
+                if not print_reply(state):
+                    return
 
             while True:
                 try:
@@ -75,7 +88,9 @@ async def chat(settings: AgentSettings, thread_id: str, max_steps: int) -> None:
                     "step_count": 0,
                     "max_steps": max_steps,
                 }
-                print_reply(await graph.ainvoke(turn, config))
+                state = await graph.ainvoke(turn, config)
+                if not print_reply(state):
+                    return
 
 
 def main() -> None:

@@ -11,6 +11,7 @@ from mcp_servers.chem import tools as chem_tools
 from mcp_servers.chem.models import (
     DruglikeMolecule,
     DruglikeResult,
+    EnumerateAnalogsResult,
     ExportPropertiesResult,
     InvalidMolecule,
     MoleculeProperties,
@@ -43,6 +44,7 @@ async def test_chem_tools_over_one_stdio_session(tmp_path):
         tools = await session.list_tools()
         assert {tool.name for tool in tools.tools} == {
             "compute_properties",
+            "enumerate_analogs",
             "export_properties",
             "filter_druglike",
         }
@@ -60,6 +62,9 @@ async def test_chem_tools_over_one_stdio_session(tmp_path):
         )
         exported = await session.call_tool(
             "export_properties", {"request": {"dataset_id": "candidates"}}
+        )
+        enumerated = await session.call_tool(
+            "enumerate_analogs", {"request": {"smiles": "Cc1ccccc1", "max_analogs": 2}}
         )
 
     assert not computed.isError, computed.content
@@ -88,6 +93,11 @@ async def test_chem_tools_over_one_stdio_session(tmp_path):
     assert export.row_count == 50
     assert {"mw", "logp", "qed"} <= set(export.columns)
     assert (tmp_path / f"{export.dataset_id}.csv").is_file()
+
+    assert not enumerated.isError, enumerated.content
+    variants = EnumerateAnalogsResult.model_validate(enumerated.structuredContent)
+    assert variants.parent.smiles == "Cc1ccccc1"
+    assert len(variants.analogs) == 2 < variants.total_generated
 
 
 @pytest.mark.parametrize(

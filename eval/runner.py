@@ -37,7 +37,7 @@ from requests.exceptions import ReadTimeout
 from agent.config import AgentSettings, git_commit
 from agent.graph import build_graph, is_multi_graph, turn_recursion_limit
 from agent.mcp_client import open_mcp_tools
-from agent.persistence import open_connection_pool, setup_checkpointer
+from agent.persistence import open_connection_pool, setup_checkpointer, setup_store
 from agent.skills import load_skills
 from agent.state import MultiState, TurnInput
 from agent.tracing import LANGFUSE_KEYS, CallbackFactory, trace_config
@@ -333,6 +333,7 @@ async def run_suite(
 
     async with open_connection_pool(settings.database_url.get_secret_value()) as pool:
         checkpointer = await setup_checkpointer(pool)
+        store = await setup_store(pool)
         async with pool.connection() as conn:
             await setup_schema(conn)
         model_error = None
@@ -356,6 +357,7 @@ async def run_suite(
                 summary_model=summary_model,
                 extraction_model=extraction_model,
                 skills=skills,
+                store=store,
             )
             async with pool.connection() as conn:
                 await start_run(

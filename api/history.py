@@ -10,12 +10,21 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import StateSnapshot
 
 from agent.graph import requests_tools, unstarted_turn
-from agent.state import ChatMessage, MultiState, ordered_results
+from agent.state import ChatMessage, MultiState, WorkerState, results_by_task
 
 
-def _worker_tools(state: MultiState) -> Iterator[ChatMessage]:
-    for result in ordered_results(state):
-        for message in result.messages:
+def _worker_tools(
+    state: MultiState, pending: WorkerState | None = None
+) -> Iterator[ChatMessage]:
+    results = results_by_task(state)
+    for subtask in state["tasks"]:
+        if pending is not None and pending["subtask"].id == subtask.id:
+            messages = pending["worker_messages"]
+        elif subtask.id in results:
+            messages = results[subtask.id].messages
+        else:
+            continue
+        for message in messages:
             if isinstance(message, ToolMessage) or requests_tools(message):
                 yield message
 
@@ -66,8 +75,15 @@ async def multi_history(
 
     last = messages[-1]
     incomplete = isinstance(last, HumanMessage)
+    if incomplete and (last.id is None or last.id != latest.values.get("turn_id")):
+        return history, True, 0
+    step_count = latest.values["step_count"]
     if incomplete:
-        if last.id is None or last.id != latest.values.get("turn_id"):
-            return history, True, 0
-        history.extend(_worker_tools(latest.values))
-    return history, incomplete, latest.values["step_count"]
+        pending = None
+        if latest.interrupts:
+            (task,) = (task for task in latest.tasks if task.interrupts)
+            assert isinstance(task.state, StateSnapshot)
+            pending = task.state.values
+            step_count += pending["worker_steps"]
+        history.extend(_worker_tools(latest.values, pending))
+    return history, incomplete, step_count

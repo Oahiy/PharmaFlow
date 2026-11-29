@@ -18,15 +18,23 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.prebuilt import ToolNode
+from langgraph.store.base import BaseStore
 from langgraph.types import Command, StateSnapshot
 
 from sandbox.models import MAX_REPAIR_ROUNDS, REPAIR_LIMIT_MESSAGE, RUN_PYTHON
 from sandbox.tool import is_repairable_failure, sandbox_config
 
 from .config import GraphSettings
-from .context import DATA_INSTRUCTIONS, prepare_input, render_prompt
+from .context import DATA_INSTRUCTIONS, data_block, prepare_input, render_prompt
+from .molecules import ENUMERATE_ANALOGS
 from .skills import SkillRegistry, skill_scope
 from .state import AgentState, ChatMessage, HistorySummary, TurnInput
+from .templates import (
+    TEMPLATE_GUIDANCE,
+    ScreeningTemplate,
+    recall_template,
+    template_user_id,
+)
 
 SYSTEM_PROMPT = SystemMessage(
     content=(
@@ -244,6 +252,10 @@ def single_system_prompt(
     return SYSTEM_PROMPT.text
 
 
+def single_agent_tools(tools: list[BaseTool]) -> list[BaseTool]:
+    return [tool for tool in tools if tool.name != ENUMERATE_ANALOGS]
+
+
 def build_graph(
     model: BaseChatModel,
     tools: list[BaseTool],
@@ -253,6 +265,7 @@ def build_graph(
     summary_model: BaseChatModel | None = None,
     extraction_model: BaseChatModel | None = None,
     skills: SkillRegistry | None = None,
+    store: BaseStore | None = None,
 ) -> CompiledStateGraph:
     if settings.summarize_history:
         assert summary_model is not None
@@ -269,37 +282,53 @@ def build_graph(
             summary_model,
             extraction_model,
             skills=skills,
+            store=store,
         )
 
     scoped = skill_scope(skills, SINGLE_SKILLS, settings.skills_mode)
-    tools = [*tools, *scoped.tools]
+    tools = [*single_agent_tools(tools), *scoped.tools]
     model_with_tools = model.bind_tools(tools)
     tool_node = ToolNode(tools)
     tool_schemas = [convert_to_openai_tool(tool) for tool in tools]
     prompt = single_system_prompt(settings, skill_instructions=scoped.instructions)
-    system = SYSTEM_PROMPT if skills is None else SystemMessage(content=prompt)
-
-    def render(
-        messages: list[ChatMessage], summary: HistorySummary | None
-    ) -> list[BaseMessage]:
-        if not (settings.trim_tool_fields or settings.summarize_history):
-            return [system, *messages]
-        index = max(
-            i for i, message in enumerate(messages) if isinstance(message, HumanMessage)
-        )
-        question = messages[index]
-        assert isinstance(question, HumanMessage)
-        return render_prompt(
-            prompt,
-            {"summary": summary, "messages": messages[:index]},
-            question,
-            messages[index + 1 :],
-            trim=settings.trim_tool_fields,
-        )
 
     async def call_agent(
         state: AgentState, config: RunnableConfig
-    ) -> dict[str, list[ChatMessage] | int | HistorySummary | None]:
+    ) -> dict[str, list[ChatMessage] | int | HistorySummary | ScreeningTemplate | None]:
+        recalled = state.get("recalled_template")
+        if state["step_count"] == 0 or "recalled_template" not in state:
+            recalled = await recall_template(
+                store, template_user_id(config), state["messages"]
+            )
+        system_prompt = prompt
+        if recalled is not None:
+            system_prompt += (
+                "\n\n"
+                + TEMPLATE_GUIDANCE
+                + "\n\n"
+                + data_block("recalled_template", recalled.model_dump(mode="json"))
+            )
+
+        def render(
+            messages: list[ChatMessage], summary: HistorySummary | None
+        ) -> list[BaseMessage]:
+            if not (settings.trim_tool_fields or settings.summarize_history):
+                return [SystemMessage(content=system_prompt), *messages]
+            index = max(
+                i
+                for i, message in enumerate(messages)
+                if isinstance(message, HumanMessage)
+            )
+            question = messages[index]
+            assert isinstance(question, HumanMessage)
+            return render_prompt(
+                system_prompt,
+                {"summary": summary, "messages": messages[:index]},
+                question,
+                messages[index + 1 :],
+                trim=settings.trim_tool_fields,
+            )
+
         prepared = await prepare_input(
             state["messages"],
             state.get("summary"),
@@ -316,6 +345,7 @@ def build_graph(
             "messages": react_reply(reply, step_count, state["max_steps"]),
             "step_count": step_count,
             "summary": prepared.summary,
+            "recalled_template": recalled,
         }
 
     async def call_tools(state: AgentState, config: RunnableConfig) -> ToolUpdates:
@@ -327,4 +357,4 @@ def build_graph(
     graph.add_edge(START, "agent")
     graph.add_conditional_edges("agent", route_after_agent)
     graph.add_edge("tools", "agent")
-    return graph.compile(checkpointer=checkpointer)
+    return graph.compile(checkpointer=checkpointer, store=store)

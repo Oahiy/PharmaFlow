@@ -12,11 +12,13 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.prebuilt import ToolNode
-from langgraph.types import Overwrite, Send
+from langgraph.store.base import BaseStore
+from langgraph.types import Overwrite, Send, interrupt
 from pydantic import JsonValue, ValidationError
 
 from sandbox.models import RUN_PYTHON
 
+from .approvals import AnalogComparison, ApprovalDecision
 from .config import GraphSettings
 from .context import (
     DATA_INSTRUCTIONS,
@@ -48,6 +50,7 @@ from .graph import (
     requests_tools,
 )
 from .mcp_client import MCP_LIT_MODE, MCP_SERVER
+from .molecules import compare_approved, prepare_approval, render_analog_comparison
 from .references import cited_ids, observed_ids
 from .skills import SkillRegistry, skill_scope
 from .state import (
@@ -66,6 +69,7 @@ from .state import (
     ordered_results,
     results_by_task,
 )
+from .templates import TEMPLATE_GUIDANCE, recall_template, template_user_id
 
 PLANNER = "Planner"
 REPORTER = "Reporter"
@@ -95,6 +99,8 @@ PLANNER_PROMPT = (
     "- 逐条计算分子性质（包括报告非法 SMILES 行）用 compute_properties。"
     "类药性筛选用 filter_druglike。自定义排序、统计或画图才用 run_python，"
     "如果脚本需要新的分子性质数据，同时分配 export_properties。\n"
+    "- 用户要求改造单个母核以降低 LogP 时，给 mol 子任务分配 enumerate_analogs。"
+    "分子候选来自枚举工具，模型负责排序与解释，人工审批后由程序重算性质。\n"
     "将用户指定的查询参数和输出要求交给 worker。"
     "worker 会读取原始用户消息和对话历史，由它们取得原样参数。无需工具时返回空列表。"
     "用户点名药物并要求核查、计算或对比其不良事件发生率时填写 ae_query，"
@@ -103,7 +109,13 @@ PLANNER_PROMPT = (
     "只填用户明确限定的条件，terms 使用英文术语，用户未指定具体事件时用空列表。"
     "填写 ae_query 后至少安排一个 lit 子任务。涉及论文时分配 search_evidence 检索本地证据库。"
     "核对不良事件登记结果时分配 get_trial_adverse_events，原样保留用户已给出的 NCT 号。"
+    + TEMPLATE_GUIDANCE
     + DATA_INSTRUCTIONS
+)
+MOL_ANALOG_GUIDANCE = (
+    "改造单个母核以降低 LogP 时使用 enumerate_analogs，结合 PAINS 警示、LogP、QED 排序并解释取舍。"
+    "推荐项按优先顺序用反引号标注工具返回的原样 SMILES。禁止手写 SMILES。"
+    "只给出改造理由和候选排序，程序负责人工审批和重算性质。"
 )
 WORKER_PROMPTS = {
     "lit": (
@@ -127,6 +139,8 @@ WORKER_PROMPTS = {
         "导出性质时报告被排除的非法 SMILES 行。派生数据集 ID 为空时结束该项分析。"
         "脚本读取 /work/input 下的数据，禁止手写 SMILES。图表保存为 /work/output 下的 PNG。"
         "每条回复最多调用一次 run_python。遇到代码错误根据 traceback 修正，超时或内存超限时缩小规模。"
+        + MOL_ANALOG_GUIDANCE
+        + TEMPLATE_GUIDANCE
     ),
 }
 WORKER_CORE_PROMPTS = {
@@ -138,6 +152,8 @@ WORKER_CORE_PROMPTS = {
         "你是 PharmaFlow MolAnalyst。用本轮分配的业务工具完成候选分子类药性子任务。"
         "从用户原始请求取得 SMILES 或数据集 ID。禁止手写 SMILES。"
         "逐条结果按输入顺序呈现，保留每个输入的原标识和计算结果或解析错误。"
+        + MOL_ANALOG_GUIDANCE
+        + TEMPLATE_GUIDANCE
     ),
 }
 AE_LIT_PROMPT = (
@@ -327,6 +343,13 @@ def _build_worker(
                     for trial in trials_for(query.drugs, query)
                 ],
             )
+        recalled = state.get("recalled_template")
+        if recalled is not None:
+            if kind == "lit":
+                system += "\n\n" + TEMPLATE_GUIDANCE
+            system += "\n\n" + data_block(
+                "recalled_template", recalled.model_dump(mode="json")
+            )
         feedback = _feedback_message(state["feedback"])
 
         def render(
@@ -358,11 +381,18 @@ def _build_worker(
         )
         reply = await model_with_tools.ainvoke(prepared.messages, prepared.config)
         steps = state["worker_steps"] + 1
-        return {
+        updates = {
             "worker_messages": react_reply(reply, steps, state["worker_max_steps"]),
             "worker_steps": steps,
             "worker_summary": prepared.summary,
         }
+        if kind == "mol" and (
+            steps >= state["worker_max_steps"] or not requests_tools(reply)
+        ):
+            updates["approval_proposal"] = prepare_approval(
+                state["worker_messages"], reply.text, recalled
+            )
+        return updates
 
     async def tools(state: WorkerState, config: RunnableConfig) -> dict:
         node = ToolNode(task_tools(state["subtask"]))
@@ -372,16 +402,18 @@ def _build_worker(
         assert isinstance(updates, dict)
         return {"worker_messages": updates["messages"]}
 
-    def route(state: WorkerState) -> Literal["tools", "extract", "finalize"]:
+    def route(
+        state: WorkerState,
+    ) -> Literal["tools", "extract", "approve_analogs", "finalize"]:
         if state["worker_steps"] < state["worker_max_steps"] and requests_tools(
             state["worker_messages"][-1]
         ):
             return "tools"
-        return (
-            "extract"
-            if kind == "lit" and state.get("ae_query") is not None
-            else "finalize"
-        )
+        if kind == "lit" and state.get("ae_query") is not None:
+            return "extract"
+        if kind == "mol" and state["approval_proposal"] is not None:
+            return "approve_analogs"
+        return "finalize"
 
     async def extract(
         state: WorkerState, config: RunnableConfig
@@ -397,12 +429,43 @@ def _build_worker(
         )
         return {"extraction": batch}
 
+    def approve_analogs(state: WorkerState) -> dict[str, ApprovalDecision]:
+        proposal = state["approval_proposal"]
+        assert proposal is not None
+        # Consume each invalid reply at its own interrupt index so a later reply can resume.
+        while True:
+            raw = interrupt(proposal.model_dump(mode="json"))
+            try:
+                return {"approval_decision": ApprovalDecision.model_validate(raw)}
+            except ValidationError as exc:
+                proposal = proposal.model_copy(update={"validation_error": str(exc)})
+
+    async def recompute_approved(
+        state: WorkerState, config: RunnableConfig
+    ) -> dict[str, AnalogComparison]:
+        proposal = state["approval_proposal"]
+        assert proposal is not None
+        return {
+            "analog_comparison": await compare_approved(
+                proposal,
+                state["approval_decision"],
+                state.get("recalled_template"),
+                available,
+                config,
+            )
+        }
+
     def finalize(state: WorkerState) -> dict[str, WorkerResult]:
         messages = state["worker_messages"]
         last = messages[-1]
         conclusion = (
             last.text if isinstance(last, AIMessage) and last.text.strip() else None
         )
+        comparison = state.get("analog_comparison")
+        template = None
+        if comparison is not None:
+            conclusion = "已按人工确认的 SMILES 重算分子性质并完成类药性筛选。"
+            template = state["approval_decision"].template
         return {
             "result": WorkerResult(
                 subtask_id=state["subtask"].id,
@@ -414,6 +477,8 @@ def _build_worker(
                 extraction=state["extraction"]
                 if kind == "lit" and state.get("ae_query") is not None
                 else None,
+                analog_comparison=comparison,
+                confirmed_template=template,
             )
         }
 
@@ -427,6 +492,12 @@ def _build_worker(
         graph.add_node("extract", extract)
         graph.add_edge("extract", "finalize")
         routes.append("extract")
+    else:
+        graph.add_node("approve_analogs", approve_analogs)
+        graph.add_node("recompute_approved", recompute_approved)
+        graph.add_edge("approve_analogs", "recompute_approved")
+        graph.add_edge("recompute_approved", "finalize")
+        routes.append("approve_analogs")
     graph.add_conditional_edges("react", route, routes)
     graph.add_edge("tools", "react")
     graph.add_edge("finalize", END)
@@ -491,6 +562,7 @@ def _dispatch(state: MultiState, selected: list[Subtask]) -> list[Send]:
             "worker_max_steps": state["max_steps"],
             "ae_query": state.get("ae_query"),
             "extraction": None if prior is None else prior.extraction,
+            "recalled_template": state.get("recalled_template"),
         }
         branches.append(Send(WORKER_NODES[task.kind], payload))
     return branches
@@ -540,7 +612,9 @@ def _issue_details(issues: list[CriticIssue]) -> list[str]:
 
 def _worker_recursion_limit(state: WorkerInput) -> int:
     limit = react_recursion_limit(state["worker_max_steps"])
-    if state["subtask"].kind == "lit" and state.get("ae_query") is not None:
+    if state["subtask"].kind == "mol":
+        return limit + 2
+    if state.get("ae_query") is not None:
         return limit + 1
     return limit
 
@@ -554,6 +628,7 @@ def build_multi_graph(
     extraction_model: BaseChatModel | None,
     *,
     skills: SkillRegistry | None = None,
+    store: BaseStore | None = None,
 ) -> CompiledStateGraph:
     assert extraction_model is not None
     catalog = tool_catalog(tools)
@@ -573,12 +648,19 @@ def build_multi_graph(
     async def planner(state: MultiState, config: RunnableConfig) -> dict:
         question = _question(state["messages"])
         assert question.id is not None
+        user_id = template_user_id(config)
+        recalled = await recall_template(store, user_id, state["messages"])
+        system = plan_system
+        if recalled is not None:
+            system += "\n\n" + data_block(
+                "recalled_template", recalled.model_dump(mode="json")
+            )
 
         def render(
             history: list[ChatMessage], summary: HistorySummary | None
         ) -> list[BaseMessage]:
             return render_prompt(
-                plan_system,
+                system,
                 {"summary": summary, "messages": history},
                 question,
                 trim=settings.trim_tool_fields,
@@ -619,6 +701,8 @@ def build_multi_graph(
             "ae_comparison": None,
             "ae_requested": [],
             "ae_joined_extraction": None,
+            "recalled_template": recalled,
+            "template_user_id": user_id,
         }
 
     def worker_node(kind: TaskKind, result_field: str):
@@ -728,6 +812,11 @@ def build_multi_graph(
 
     async def reporter(state: MultiState, config: RunnableConfig) -> dict:
         results = ordered_results(state)
+        comparisons = [
+            result.analog_comparison
+            for result in results
+            if result.analog_comparison is not None
+        ]
         reports = []
         for result in results:
             report = result.model_dump(
@@ -754,6 +843,16 @@ def build_multi_graph(
             comparison = state["ae_comparison"]
             assert comparison is not None
             prompt.append(data_block("ae_comparison", comparison_data(comparison)))
+        if comparisons:
+            prompt.append(
+                "简要解释人工批准后性质的变化与取舍。程序会附上精确的分子性质对比表。"
+            )
+            prompt.append(
+                data_block(
+                    "analog_comparisons",
+                    [item.model_dump(mode="json") for item in comparisons],
+                )
+            )
         inputs = render_prompt(
             "\n\n".join(prompt),
             _history_for_workers(state),
@@ -775,6 +874,7 @@ def build_multi_graph(
                 verified.update(cited_ids(message.text))
         unverified = sorted(cited_ids(reply.text) - verified)
         sections = [reply.text]
+        sections.extend(render_analog_comparison(item) for item in comparisons)
         if comparison is not None:
             discarded = (
                 item for batch in _evidence_batches(state) for item in batch.discarded
@@ -789,6 +889,16 @@ def build_multi_graph(
         if unverified:
             sections.append("以下引用未核验：" + "、".join(unverified) + "。")
         answer = reply.model_copy(update={"content": "\n\n".join(sections)})
+        user_id = state.get("template_user_id")
+        if store is not None and user_id is not None:
+            for result in results:
+                template = result.confirmed_template
+                if template is not None:
+                    await store.aput(
+                        (user_id, "templates"),
+                        template.target,
+                        template.model_dump(mode="json"),
+                    )
         return {"messages": [answer], "reporter_unverified_ids": unverified}
 
     graph = StateGraph(MultiState)
@@ -815,4 +925,4 @@ def build_multi_graph(
         REVIEW_AE, _after_critic, [LIT_RESEARCHER, MOL_ANALYST, REPORTER]
     )
     graph.add_edge(REPORTER, END)
-    return graph.compile(checkpointer=checkpointer, name=MULTI_GRAPH_NAME)
+    return graph.compile(checkpointer=checkpointer, store=store, name=MULTI_GRAPH_NAME)

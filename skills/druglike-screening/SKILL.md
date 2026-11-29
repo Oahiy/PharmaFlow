@@ -1,6 +1,6 @@
 ---
 name: druglike-screening
-description: 对候选分子计算 RDKit 性质并按 Lipinski 和 PAINS 筛选。适用于解释性质和筛选结果、按靶点调整阈值，或对派生性质数据自定义排序、统计和画图。
+description: 对候选分子计算 RDKit 性质并按 Lipinski 和 PAINS 筛选。适用于按靶点调整或复用筛选阈值、为高 LogP 母核枚举类似物并解释改造方案，以及对派生性质数据自定义排序、统计和画图。
 ---
 
 # 候选分子类药性筛选
@@ -14,7 +14,15 @@ description: 对候选分子计算 RDKit 性质并按 Lipinski 和 PAINS 筛选�
 
 ## 按靶点调整阈值
 
+有 `recalled_template` 时，将其中的阈值用于同靶点的 `filter_druglike`，在涉及检索时复用模板中的检索词。用户本轮明确指定的参数优先，包括要求使用默认 Lipinski 阈值。
+
 按靶点与用户的筛选目标解释阈值。KRAS G12C 已上市药物 sotorasib 的 MW 约为 560.6 Da，adagrasib 约为 604.1 Da，均超出传统的 500 Da 上限。需要纳入这类参照分子时，可用 `filter_druglike` 的 `thresholds` 修改 `max_mw`，并列出采用的阈值、调整依据及筛选结果。若用户明确要求默认 Lipinski 和 PAINS 条件，按默认值执行。 [LUMAKRAS 说明书](https://www.accessdata.fda.gov/drugsatfda_docs/label/2024/214665s012lbl.pdf) [KRAZATI 说明书](https://www.accessdata.fda.gov/drugsatfda_docs/label/2026/216340s011lbl.pdf)
+
+## 枚举类似物并提交审批
+
+1. 用户要求改造单个母核以降低 LogP 时，调用 `enumerate_analogs`。工具默认仅返回 LogP 低于母核的类似物，先排无 PAINS 警示的分子，再按 LogP 升序、QED 降序、canonical SMILES 排序。
+2. 结合 PAINS 警示、LogP、ΔLogP、QED 和改造规则说明排序理由。按推荐顺序用反引号引用工具返回的原样 SMILES。禁止手写 SMILES。若没有候选，说明本次枚举结果。
+3. 程序提交枚举候选供人工选择和编辑，随后按确认的 SMILES 重算性质。审批人可保存该靶点的筛选阈值与检索词供新会话复用。
 
 ## 自定义排序、统计和图表
 

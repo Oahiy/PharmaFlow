@@ -91,6 +91,33 @@ class PropertiesResult(BaseModel):
     results: list[MoleculeProperties | InvalidMolecule]
 
 
+class EnumerateAnalogsInput(BaseModel):
+    """A single parent molecule and limits for its analog enumeration."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    smiles: str = Field(min_length=1, description="Parent molecule SMILES.")
+    max_analogs: int = Field(default=15, ge=1, le=50)
+    only_lower_logp: bool = True
+
+
+class AnalogCandidate(MoleculeProperties):
+    """Canonical analog SMILES, descriptors and the transformation that produced it."""
+
+    rule_id: str
+    rule_description: str
+    delta_logp: FiniteFloat
+    pains_alerts: list[str]
+
+
+class EnumerateAnalogsResult(BaseModel):
+    """Parent descriptors and ranked analogs with the count before truncation."""
+
+    parent: MoleculeProperties
+    analogs: list[AnalogCandidate]
+    total_generated: int = Field(ge=0)
+
+
 class ExportPropertiesInput(BaseModel):
     """Source CSV for a batch of descriptors to use in the sandbox."""
 

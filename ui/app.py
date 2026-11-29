@@ -2,11 +2,13 @@
 
 import json
 import os
+from typing import Literal
 from uuid import UUID
 
 import httpx
 import streamlit as st
 from httpx_sse import SSEError, connect_sse
+from streamlit.delta_generator import DeltaGenerator
 
 API_BASE_URL = os.getenv("API_BASE_URL", "http://127.0.0.1:8000")
 RUN_PYTHON = "run_python"
@@ -28,6 +30,9 @@ def upload_changed() -> None:
 
 def sidebar(client: httpx.Client) -> None:
     with st.sidebar:
+        if "user_id" not in st.query_params:
+            st.query_params["user_id"] = "default"
+        st.session_state.user_id = st.query_params["user_id"]
         thread = st.query_params.get("thread_id")
         if st.button("新建会话") or thread is None:
             response = client.post("/api/threads")
@@ -46,6 +51,8 @@ def sidebar(client: httpx.Client) -> None:
             st.session_state.upload_pending = False
         st.caption("当前会话")
         st.code(st.session_state.thread_id, language=None)
+        st.caption("用户 ID")
+        st.code(st.session_state.user_id, language=None)
         file = st.file_uploader(
             "上传候选分子 CSV",
             type="csv",
@@ -110,22 +117,24 @@ def show_python_result(
             st.image(response.content, caption=file["filename"])
 
 
-def show_run(client: httpx.Client, message: str) -> str | None:
+def show_run(
+    client: httpx.Client,
+    action: Literal["runs", "resume"],
+    payload: dict,
+    *,
+    validation: DeltaGenerator | None = None,
+) -> Literal["done", "interrupt"] | None:
     activity = st.container()
     answer = st.empty()
     charts = st.container()
     text = ""
-    dataset = st.session_state.dataset
-    payload = {
-        "message": message,
-        "dataset_id": dataset["dataset_id"] if dataset else None,
-    }
+    payload = {**payload, "user_id": st.session_state.user_id}
     with activity.status("正在执行...", expanded=True) as status:
         try:
             with connect_sse(
                 client,
                 "POST",
-                f"/api/threads/{st.session_state.thread_id}/runs",
+                f"/api/threads/{st.session_state.thread_id}/{action}",
                 json=payload,
                 timeout=httpx.Timeout(10, read=None),
             ) as source:
@@ -172,7 +181,10 @@ def show_run(client: httpx.Client, message: str) -> str | None:
                             status.update(
                                 label="执行完成", state="complete", expanded=False
                             )
-                            return data["final_response"]
+                            return "done"
+                        case "interrupt":
+                            status.update(label="等待分子改造审批", state="complete")
+                            return "interrupt"
                         case "error":
                             status.error(data["detail"])
                             status.update(
@@ -181,9 +193,118 @@ def show_run(client: httpx.Client, message: str) -> str | None:
                             return None
                 raise SSEError("连接在收到结束事件前已关闭")
         except httpx.HTTPError as exc:
-            status.error(error_detail(exc))
-            status.update(label="请求失败", state="error", expanded=True)
+            if (
+                validation is not None
+                and isinstance(exc, httpx.HTTPStatusError)
+                and exc.response.status_code == 422
+            ):
+                for issue in exc.response.json()["detail"]:
+                    field = ".".join(map(str, issue["loc"][1:]))
+                    validation.error(f"{field} · {issue['msg']}")
+                status.update(label="请修正审批表单", state="error", expanded=False)
+            else:
+                status.error(error_detail(exc))
+                status.update(label="请求失败", state="error", expanded=True)
             return None
+
+
+def show_approval(client: httpx.Client, pending: dict) -> None:
+    proposal = pending["proposal"]
+    key = f"approval_{st.session_state.thread_id}_{pending['interrupt_id']}"
+    st.subheader("分子改造审批")
+    parent = proposal["parent"]
+    st.caption("母核")
+    st.code(parent["smiles"], language=None)
+    st.write(
+        f"MW {parent['mw']:.2f} Da · LogP {parent['logp']:.3f} · TPSA {parent['tpsa']:.2f} Å² · "
+        f"HBD {parent['hbd']} · HBA {parent['hba']} · QED {parent['qed']:.3f}"
+    )
+    if proposal["rationale"] is not None:
+        st.caption("模型排序说明")
+        st.markdown(proposal["rationale"])
+
+    suggested = proposal["suggested_template"]
+    thresholds = suggested["thresholds"]
+    approved_smiles = []
+    with st.form(key):
+        for index, row in enumerate(proposal["analogs"], 1):
+            selection, molecule = st.columns([1, 5])
+            label = "推荐" if row["recommended"] else "候选"
+            approved = selection.checkbox(
+                f"{label} {index}", key=f"{key}_select_{index}"
+            )
+            smiles = molecule.text_input(
+                f"SMILES {index}", row["smiles"], key=f"{key}_smiles_{index}"
+            )
+            alerts = "、".join(row["pains_alerts"]) if row["pains_alerts"] else "无警示"
+            molecule.caption(
+                f"{row['rule_description']} · MW {row['mw']:.2f} Da · LogP {row['logp']:.3f} · "
+                f"ΔLogP {row['delta_logp']:+.3f} · TPSA {row['tpsa']:.2f} Å² · HBD {row['hbd']} · "
+                f"HBA {row['hba']} · QED {row['qed']:.3f} · PAINS {alerts}"
+            )
+            if approved:
+                approved_smiles.append(smiles)
+
+        save = st.checkbox("保存为筛选模板")
+        with st.expander("筛选模板"):
+            target = st.text_input("靶点", suggested["target"])
+            mw, logp = st.columns(2)
+            max_mw = mw.number_input("MW 上限 (Da)", value=float(thresholds["max_mw"]))
+            max_logp = logp.number_input(
+                "LogP 上限", value=float(thresholds["max_logp"])
+            )
+            hbd, hba, violations = st.columns(3)
+            max_hbd = hbd.number_input(
+                "HBD 上限", min_value=0, value=thresholds["max_hbd"]
+            )
+            max_hba = hba.number_input(
+                "HBA 上限", min_value=0, value=thresholds["max_hba"]
+            )
+            max_violations = violations.number_input(
+                "允许的 Lipinski 违规项数",
+                min_value=0,
+                max_value=4,
+                value=thresholds["max_violations"],
+            )
+            search_terms = st.text_area(
+                "检索词（每行一项）", "\n".join(suggested["search_terms"])
+            )
+
+        submitted = st.form_submit_button("提交审批")
+        validation = st.container()
+        if proposal["validation_error"] is not None:
+            validation.error(proposal["validation_error"])
+
+    if not submitted:
+        return
+    if not approved_smiles:
+        validation.error("请至少选择一个候选分子。")
+        return
+    template = None
+    if save:
+        template = {
+            "target": target,
+            "thresholds": {
+                "max_mw": max_mw,
+                "max_logp": max_logp,
+                "max_hbd": max_hbd,
+                "max_hba": max_hba,
+                "max_violations": max_violations,
+            },
+            "search_terms": [
+                term.strip() for term in search_terms.splitlines() if term.strip()
+            ],
+        }
+    decision = {
+        "approved_smiles": approved_smiles,
+        "save_template": save,
+        "template": template,
+    }
+    if (
+        show_run(client, "resume", {"decision": decision}, validation=validation)
+        is not None
+    ):
+        st.rerun()
 
 
 def render_history(client: httpx.Client, messages: list[dict], pending: bool) -> None:
@@ -237,6 +358,9 @@ def main() -> None:
         pending = bool(thread["next_nodes"])
         incomplete = thread.get("incomplete_turn", False)
         render_history(client, thread["messages"], pending or incomplete)
+        if approval := thread.get("pending_approval"):
+            show_approval(client, approval)
+            return
         if pending:
             st.info("上一轮尚未结束，待执行节点：" + "、".join(thread["next_nodes"]))
         elif incomplete:
@@ -244,8 +368,13 @@ def main() -> None:
         if message := st.chat_input("输入问题"):
             st.chat_message("user").markdown(message)
             with st.chat_message("assistant"):
-                reply = show_run(client, message)
-            if pending and reply is not None:
+                dataset = st.session_state.dataset
+                payload = {
+                    "message": message,
+                    "dataset_id": None if dataset is None else dataset["dataset_id"],
+                }
+                outcome = show_run(client, "runs", payload)
+            if outcome == "interrupt" or (pending and outcome == "done"):
                 st.rerun()  # Display the recovered reply in its original turn.
 
 

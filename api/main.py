@@ -16,13 +16,14 @@ from agent.config import AgentSettings, api_revision, load_environment
 from sandbox.artifacts import find_artifact
 
 from .schemas import (
+    ResumeRequest,
     RunRequest,
     ThreadCreated,
     ThreadState,
     UploadedDataset,
     serialize_message,
 )
-from .streaming import RunResponse, TurnTracer, stream_run
+from .streaming import RunResponse, TurnTracer, pending_approval, stream_run
 from .uploads import UploadSettings, receive_upload, save_upload
 
 if TYPE_CHECKING:
@@ -36,7 +37,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     from agent.graph import build_graph
     from agent.llm import create_extraction_llm, create_llm, create_summary_llm
     from agent.mcp_client import lit_env_from_process, open_mcp_tools
-    from agent.persistence import open_connection_pool, setup_checkpointer
+    from agent.persistence import open_connection_pool, setup_checkpointer, setup_store
     from agent.skills import load_skills
     from agent.tracing import langfuse_turn_trace, open_langfuse
     from sandbox.tool import create_run_python_tool
@@ -57,6 +58,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             settings.database_url.get_secret_value()
         ) as pool:
             checkpointer = await setup_checkpointer(pool)
+            store = await setup_store(pool)
             async with open_mcp_tools(lit_env=lit_env_from_process()) as tools:
                 app.state.graph = build_graph(
                     create_llm(settings.llm),
@@ -66,6 +68,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                     summary_model=create_summary_llm(settings),
                     extraction_model=create_extraction_llm(settings),
                     skills=skills,
+                    store=store,
                 )
                 yield
 
@@ -119,7 +122,7 @@ async def create_thread() -> ThreadCreated:
     "/threads/{thread_id}/runs",
     response_class=RunResponse,
     status_code=200,
-    responses={409: {"description": "同一会话已有运行中的请求"}},
+    responses={409: {"description": "会话正在运行或等待审批"}},
     dependencies=[Depends(claim_thread, scope="request")],
 )
 async def run_thread(
@@ -128,8 +131,52 @@ async def run_thread(
     graph: GraphDependency,
     trace_for_thread: Annotated[TurnTracer | None, Depends(get_turn_tracer)],
 ) -> RunResponse:
+    snapshot = await graph.aget_state({"configurable": {"thread_id": str(thread_id)}})
+    if snapshot.interrupts:
+        raise HTTPException(409, "请先完成待处理的分子改造审批。")
     return RunResponse(
-        stream_run(graph, thread_id, request, trace_for_thread=trace_for_thread)
+        stream_run(
+            graph,
+            thread_id,
+            request,
+            trace_for_thread=trace_for_thread,
+            snapshot=snapshot,
+        )
+    )
+
+
+@router.post(
+    "/threads/{thread_id}/resume",
+    response_class=RunResponse,
+    status_code=200,
+    responses={
+        404: {"description": "会话不存在"},
+        409: {"description": "会话正在运行或没有可提交的审批"},
+    },
+    dependencies=[Depends(claim_thread, scope="request")],
+)
+async def resume_thread(
+    thread_id: UUID,
+    request: ResumeRequest,
+    graph: GraphDependency,
+    trace_for_thread: Annotated[TurnTracer | None, Depends(get_turn_tracer)],
+) -> RunResponse:
+    snapshot = await graph.aget_state({"configurable": {"thread_id": str(thread_id)}})
+    if snapshot.created_at is None:
+        raise HTTPException(404, "此会话不存在。")
+    if not snapshot.interrupts:
+        raise HTTPException(409, "此会话没有待处理的分子改造审批。")
+    user_id = snapshot.values.get("template_user_id")
+    if user_id is not None and user_id != request.user_id:
+        raise HTTPException(409, "请使用发起本轮分析时的用户 ID 提交审批。")
+    return RunResponse(
+        stream_run(
+            graph,
+            thread_id,
+            request,
+            trace_for_thread=trace_for_thread,
+            snapshot=snapshot,
+        )
     )
 
 
@@ -140,7 +187,7 @@ async def get_thread(thread_id: UUID, graph: GraphDependency) -> ThreadState:
     from .history import multi_history
 
     config = {"configurable": {"thread_id": str(thread_id)}}
-    snapshot = await graph.aget_state(config)
+    snapshot = await graph.aget_state(config, subgraphs=True)
     if snapshot.created_at is None:
         return ThreadState(
             thread_id=thread_id, exists=False, next_nodes=(), step_count=0, messages=[]
@@ -159,6 +206,7 @@ async def get_thread(thread_id: UUID, graph: GraphDependency) -> ThreadState:
         step_count=step_count,
         messages=[serialize_message(message) for message in messages],
         incomplete_turn=incomplete,
+        pending_approval=pending_approval(snapshot),
     )
 
 

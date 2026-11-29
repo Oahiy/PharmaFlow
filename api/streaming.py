@@ -14,12 +14,16 @@ from langchain_core.runnables import RunnableConfig
 from langchain_core.runnables.schema import StreamEvent
 from starlette.types import Receive, Scope, Send
 
+from agent.approvals import ApprovalInterrupt
 from sandbox.tool import sandbox_worker_scope
 
 from .schemas import (
     Done,
+    InterruptEvent,
     InvalidToolCallEvent,
     Node,
+    PendingApproval,
+    ResumeRequest,
     RunError,
     RunRequest,
     Token,
@@ -30,6 +34,7 @@ from .schemas import (
 
 if TYPE_CHECKING:
     from langgraph.graph.state import CompiledStateGraph
+    from langgraph.types import StateSnapshot
 
     from agent.state import TurnInput
 
@@ -121,32 +126,67 @@ def node_frame(
     return Node(node=name, subtask_id=subtask_id, **details).encode()
 
 
+def pending_approval(snapshot: "StateSnapshot") -> PendingApproval | None:
+    if not snapshot.interrupts:
+        return None
+    (pending,) = snapshot.interrupts
+    return PendingApproval(
+        interrupt_id=pending.id,
+        proposal=ApprovalInterrupt.model_validate(pending.value),
+    )
+
+
+def interrupt_frame(thread_id: UUID, approval: PendingApproval) -> str:
+    return InterruptEvent(
+        thread_id=thread_id,
+        interrupt_id=approval.interrupt_id,
+        proposal=approval.proposal,
+    ).encode()
+
+
 async def stream_run(
     graph: "CompiledStateGraph",
     thread_id: UUID,
-    request: RunRequest,
+    request: RunRequest | ResumeRequest,
     *,
     trace_for_thread: TurnTracer | None,
+    snapshot: "StateSnapshot | None" = None,
 ) -> AsyncGenerator[str, None]:
+    from langgraph.types import Command
+
     from agent.graph import is_multi_graph, resume_config, turn_recursion_limit
 
     multi = is_multi_graph(graph)
-    message = request.message
-    if request.dataset_id is not None:
-        message += f"\n\n本轮候选分子数据集 dataset_id：{request.dataset_id}"
-    turn: TurnInput = {
-        "messages": [HumanMessage(content=message)],
-        "step_count": 0,
-        "max_steps": request.max_steps,
-    }
-    thread_config: RunnableConfig = {"configurable": {"thread_id": str(thread_id)}}
-    config: RunnableConfig = {
-        **thread_config,
-        "recursion_limit": turn_recursion_limit(graph, request.max_steps),
+    thread_config: RunnableConfig = {
+        "configurable": {"thread_id": str(thread_id), "user_id": request.user_id},
     }
     try:
-        snapshot = await graph.aget_state(thread_config)
-        if snapshot.next:
+        if snapshot is None:
+            snapshot = await graph.aget_state(thread_config)
+        turn: TurnInput | Command
+        if isinstance(request, ResumeRequest):
+            (pending,) = snapshot.interrupts
+            turn = Command(resume={pending.id: request.decision})
+            config = await resume_config(graph, thread_config, snapshot)
+        else:
+            message = request.message
+            if request.dataset_id is not None:
+                message += f"\n\n本轮候选分子数据集 dataset_id：{request.dataset_id}"
+            turn = {
+                "messages": [HumanMessage(content=message)],
+                "step_count": 0,
+                "max_steps": request.max_steps,
+            }
+            config = {
+                **thread_config,
+                "recursion_limit": turn_recursion_limit(graph, request.max_steps),
+            }
+
+        if isinstance(request, RunRequest) and snapshot.next:
+            approval = pending_approval(snapshot)
+            if approval is not None:
+                yield interrupt_frame(thread_id, approval)
+                return
             # The recovered reply belongs to the previous user message.
             recovery_config = await resume_config(graph, thread_config, snapshot)
             if trace_for_thread is not None:
@@ -164,6 +204,11 @@ async def stream_run(
                         frame = node_frame(event, recovery_subgraphs, recovering=True)
                         if frame is not None:
                             yield frame
+            approval = pending_approval(await graph.aget_state(thread_config))
+            if approval is not None:
+                yield interrupt_frame(thread_id, approval)
+                return
+
         emitted_results: dict[tuple[str | None, int], set[str]] = defaultdict(set)
         subgraphs: set[str] = set()
         if trace_for_thread is not None:
@@ -206,11 +251,15 @@ async def stream_run(
                         if result.tool_call_id not in emitted_results[scope]:
                             emitted_results[scope].add(result.tool_call_id)
                             yield tool_result(result, result.name, subtask_id).encode()
-                elif kind == "on_chain_end" and not event["parent_ids"]:
-                    last_message = data["output"]["messages"][-1]
-                    yield Done(
-                        thread_id=thread_id, final_response=last_message.text
-                    ).encode()
+        latest = await graph.aget_state(thread_config)
+        approval = pending_approval(latest)
+        if approval is not None:
+            yield interrupt_frame(thread_id, approval)
+        else:
+            if latest.next:
+                raise RuntimeError(f"会话流结束时仍有待执行节点：{latest.next!r}")
+            last_message = latest.values["messages"][-1]
+            yield Done(thread_id=thread_id, final_response=last_message.text).encode()
     except Exception as exc:
         logger.exception("会话 %s 运行失败", thread_id)
         yield RunError(detail=f"{type(exc).__name__}: {exc}").encode()

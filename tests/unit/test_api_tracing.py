@@ -8,6 +8,7 @@ from fastapi import FastAPI
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.store.memory import InMemoryStore
 
 from agent import config, llm, mcp_client, persistence, tracing
 from api import main
@@ -106,6 +107,9 @@ async def test_api_lifespan_authentication_and_turn_callback(
     async def checkpointer(pool):
         return InMemorySaver()
 
+    async def store(pool):
+        return InMemoryStore()
+
     @asynccontextmanager
     async def tools(*, lit_env):
         yield []
@@ -115,6 +119,7 @@ async def test_api_lifespan_authentication_and_turn_callback(
     monkeypatch.setattr(config, "git_commit", commit)
     monkeypatch.setattr(persistence, "open_connection_pool", pool)
     monkeypatch.setattr(persistence, "setup_checkpointer", checkpointer)
+    monkeypatch.setattr(persistence, "setup_store", store)
     monkeypatch.setattr(mcp_client, "open_mcp_tools", tools)
     monkeypatch.setattr(
         llm,

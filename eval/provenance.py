@@ -13,7 +13,7 @@ from pydantic import JsonValue
 from agent.config import PROJECT_ROOT, AgentSettings, LLMSettings
 from agent.context import KEEP_UNITS, SUMMARY_PROMPT, TOKEN_BUDGET
 from agent.evidence.extraction import AE_EXTRACTOR, AE_EXTRACTOR_PROMPT
-from agent.graph import SINGLE_SKILLS, single_system_prompt
+from agent.graph import SINGLE_SKILLS, single_agent_tools, single_system_prompt
 from agent.llm import TEMPERATURE
 from agent.multi import (
     CRITIC,
@@ -128,7 +128,9 @@ def graph_config(
         models["agent"] = model
         legacy = {
             "system_prompt_sha256": _prompt_digest(prompts["agent"]),
-            "tool_schema_sha256": tool_schema_digest([*tools, *scoped.tools]),
+            "tool_schema_sha256": tool_schema_digest(
+                [*single_agent_tools(tools), *scoped.tools]
+            ),
         }
 
     summary = settings.summary_llm

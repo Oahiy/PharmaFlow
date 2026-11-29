@@ -6,7 +6,14 @@ from io import StringIO
 from typing import Literal
 
 from rdkit import Chem
-from rdkit.Chem import QED, Crippen, Descriptors, Lipinski, rdMolDescriptors
+from rdkit.Chem import (
+    QED,
+    Crippen,
+    Descriptors,
+    Lipinski,
+    rdChemReactions,
+    rdMolDescriptors,
+)
 from rdkit.Chem.FilterCatalog import FilterCatalog, FilterCatalogParams
 
 from .datasets import (
@@ -17,9 +24,12 @@ from .datasets import (
     upload_directory,
 )
 from .models import (
+    AnalogCandidate,
     DruglikeInput,
     DruglikeMolecule,
     DruglikeResult,
+    EnumerateAnalogsInput,
+    EnumerateAnalogsResult,
     ExportPropertiesInput,
     ExportPropertiesResult,
     InvalidMolecule,
@@ -30,6 +40,7 @@ from .models import (
     MoleculeRecord,
     PropertiesResult,
 )
+from .smiles import parse_smiles
 
 _DATA_DIR = PROJECT_ROOT / "data"
 _PROPERTY_COLUMNS = [
@@ -40,6 +51,18 @@ _PROPERTY_COLUMNS = [
 _catalog_params = FilterCatalogParams()
 _catalog_params.AddCatalog(FilterCatalogParams.FilterCatalogs.PAINS)
 _PAINS_CATALOG = FilterCatalog(_catalog_params)
+_ANALOG_RULES = tuple(
+    (rule_id, description, rdChemReactions.ReactionFromSmarts(smarts))
+    for rule_id, description, smarts in (
+        ("aryl_ch_to_n", "芳环 CH 换为芳香 N", "[cH:1]>>[n:1]"),
+        ("aryl_hydroxylation", "芳环引入酚羟基", "[cH:1]>>[c:1]O"),
+        ("methyl_hydroxylation", "脂肪甲基氧化为羟甲基", "[CH3;X4:1]>>[CH2:1]O"),
+        ("aryl_morpholine", "芳环引入吗啉环", "[cH:1]>>[c:1]N1CCOCC1"),
+        ("aryl_carboxamide", "芳环引入甲酰胺基", "[cH:1]>>[c:1]C(=O)N"),
+    )
+)
+for _, _, _reaction in _ANALOG_RULES:
+    _reaction.Initialize()
 
 
 def _load_dataset(dataset_id: str) -> tuple[list[str], list[dict[str, str]]]:
@@ -70,16 +93,8 @@ def _records(request: MoleculeInput) -> Iterable[MoleculeRecord]:
 def _molecules(
     records: Iterable[MoleculeRecord],
 ) -> Iterator[tuple[MoleculeRecord, Chem.Mol | None]]:
-    params = Chem.SmilesParserParams()
-    params.parseName = False
     for record in records:
-        cleaned = record.smiles.strip()
-        # RDKit can stop at an embedded newline and return a valid prefix.
-        single_line = "\n" not in cleaned and "\r" not in cleaned
-        mol = Chem.MolFromSmiles(cleaned, params) if single_line else None
-        if mol is not None and mol.GetNumAtoms() == 0:
-            mol = None
-        yield record, mol
+        yield record, parse_smiles(record.smiles)
 
 
 def _lipinski_properties(mol: Chem.Mol) -> LipinskiProperties:
@@ -97,6 +112,70 @@ def _properties(record: MoleculeRecord, mol: Chem.Mol) -> MoleculeProperties:
         tpsa=rdMolDescriptors.CalcTPSA(mol),
         qed=QED.qed(mol),
         **_lipinski_properties(mol).model_dump(),
+    )
+
+
+def _pains_alerts(mol: Chem.Mol) -> list[str]:
+    return [entry.GetDescription() for entry in _PAINS_CATALOG.GetMatches(mol)]
+
+
+def enumerate_analogs(request: EnumerateAnalogsInput) -> EnumerateAnalogsResult:
+    """Enumerate analogs using five predefined transformations that can lower LogP.
+
+    Args:
+        request: A single connected parent SMILES, a result limit, and whether
+            to restrict results to analogs with lower LogP than the parent.
+
+    Returns:
+        Parent descriptors and unique canonical analogs with descriptors, LogP
+        deltas, PAINS alerts and rule descriptions. Results are ranked by the
+        presence of PAINS alerts, increasing LogP, decreasing QED and SMILES.
+        The total counts qualifying analogs before the result limit is applied.
+
+    Raises:
+        ValueError: The parent SMILES is invalid or contains multiple fragments.
+    """
+    parent = parse_smiles(request.smiles)
+    if parent is None or len(Chem.GetMolFrags(parent)) != 1:
+        raise ValueError(f"Invalid single-molecule parent SMILES: {request.smiles!r}")
+    parent_smiles = Chem.MolToSmiles(parent)
+    parent_properties = _properties(MoleculeRecord(smiles=parent_smiles), parent)
+    seen = {parent_smiles}
+    analogs = []
+    for rule_id, description, reaction in _ANALOG_RULES:
+        for (product,) in reaction.RunReactants((parent,), maxProducts=0):
+            if (
+                Chem.SanitizeMol(product, catchErrors=True)
+                != Chem.SanitizeFlags.SANITIZE_NONE
+            ):
+                continue
+            smiles = Chem.MolToSmiles(product)
+            if smiles in seen:
+                continue
+            mol = parse_smiles(smiles)
+            if mol is None:
+                continue
+            seen.add(smiles)
+            properties = _properties(MoleculeRecord(smiles=smiles), mol)
+            delta_logp = properties.logp - parent_properties.logp
+            if request.only_lower_logp and delta_logp >= 0:
+                continue
+            analogs.append(
+                AnalogCandidate(
+                    **properties.model_dump(),
+                    rule_id=rule_id,
+                    rule_description=description,
+                    delta_logp=delta_logp,
+                    pains_alerts=_pains_alerts(mol),
+                )
+            )
+    analogs.sort(
+        key=lambda row: (bool(row.pains_alerts), row.logp, -row.qed, row.smiles)
+    )
+    return EnumerateAnalogsResult(
+        parent=parent_properties,
+        analogs=analogs[: request.max_analogs],
+        total_generated=len(analogs),
     )
 
 
@@ -198,9 +277,7 @@ def filter_druglike(request: DruglikeInput) -> DruglikeResult:
             ("hba", values.hba > thresholds.max_hba),
         )
         violations = [name for name, violated in checks if violated]
-        pains_alerts = [
-            entry.GetDescription() for entry in _PAINS_CATALOG.GetMatches(mol)
-        ]
+        pains_alerts = _pains_alerts(mol)
         passes_lipinski = len(violations) <= thresholds.max_violations
         results.append(
             DruglikeMolecule(

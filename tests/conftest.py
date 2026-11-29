@@ -1,4 +1,5 @@
 import os
+from collections import defaultdict
 from collections.abc import Iterator
 from io import BytesIO
 
@@ -147,6 +148,76 @@ def mcp_tool():
         return decorate
 
     return for_server
+
+
+@pytest.fixture
+def analog_tools(mcp_tool):
+    from mcp_servers.chem import tools
+    from mcp_servers.chem.models import (
+        DruglikeInput,
+        EnumerateAnalogsInput,
+        MoleculeInput,
+    )
+
+    calls = defaultdict(list)
+
+    def run(operation, request):
+        calls[operation.__name__].append(request)
+        result = operation(request)
+        return result.model_dump_json(), {
+            "structured_content": result.model_dump(mode="json")
+        }
+
+    @mcp_tool("chem", response_format="content_and_artifact")
+    def enumerate_analogs(request: EnumerateAnalogsInput):
+        """Enumerate analogs with the local RDKit rules."""
+        return run(tools.enumerate_analogs, request)
+
+    @mcp_tool("chem", response_format="content_and_artifact")
+    def compute_properties(request: MoleculeInput):
+        """Compute descriptors with local RDKit."""
+        return run(tools.compute_properties, request)
+
+    @mcp_tool("chem", response_format="content_and_artifact")
+    def filter_druglike(request: DruglikeInput):
+        """Run local Lipinski and PAINS screening."""
+        return run(tools.filter_druglike, request)
+
+    return [enumerate_analogs, compute_properties, filter_druglike], calls
+
+
+@pytest.fixture
+def analog_replies(plan_reply):
+    def replies(*tasks, parent="Cc1ccccc1", rationale="建议优先考虑增加极性基团。"):
+        return {
+            "Planner": [
+                plan_reply(
+                    {
+                        "id": "mol",
+                        "kind": "mol",
+                        "goal": "为母核降低 LogP",
+                        "tools": ["enumerate_analogs"],
+                    },
+                    *tasks,
+                )
+            ],
+            "MolAnalyst": [
+                AIMessage(
+                    content="",
+                    tool_calls=[
+                        {
+                            "name": "enumerate_analogs",
+                            "id": "enumerate",
+                            "args": {"request": {"smiles": parent}},
+                        }
+                    ],
+                ),
+                AIMessage(content=rationale),
+            ],
+            "Reporter": [AIMessage(content="已经汇总分子性质。")],
+        }
+
+    return replies
 
 
 @pytest.fixture

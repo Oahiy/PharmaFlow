@@ -2,12 +2,18 @@
 
 from fastmcp import FastMCP
 
-from .tools import compute_properties, export_properties, filter_druglike
+from .tools import (
+    compute_properties,
+    enumerate_analogs,
+    export_properties,
+    filter_druglike,
+)
 
 mcp = FastMCP("chem-mcp")
 mcp.tool(compute_properties)
 mcp.tool(export_properties)
 mcp.tool(filter_druglike)
+mcp.tool(enumerate_analogs)
 
 
 if __name__ == "__main__":

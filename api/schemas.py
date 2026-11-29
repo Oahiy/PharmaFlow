@@ -1,20 +1,40 @@
 """Public request, checkpoint history, upload and SSE payloads."""
 
-from typing import ClassVar, Literal
+from typing import Annotated, ClassVar, Literal
 from uuid import UUID
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 from langchain_core.messages.tool import InvalidToolCall, ToolCall
-from pydantic import BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field
 
+from agent.approvals import ApprovalDecision, ApprovalInterrupt
 from mcp_servers.chem.models import DatasetId
 from sandbox.models import RUN_PYTHON, ArtifactReference
+
+
+def _validate_user_id(value: str) -> str:
+    if "." in value or "\x00" in value or value == "langgraph":
+        raise ValueError("user_id 不可包含句点、NUL 字符或使用保留名称 langgraph。")
+    return value
+
+
+UserId = Annotated[
+    str,
+    Field(min_length=1, max_length=128, pattern=r"^\S+$"),
+    AfterValidator(_validate_user_id),
+]
 
 
 class RunRequest(BaseModel):
     message: str = Field(min_length=1, pattern=r"\S")
     max_steps: int = Field(default=10, ge=1, le=20)
     dataset_id: DatasetId | None = None
+    user_id: UserId = "default"
+
+
+class ResumeRequest(BaseModel):
+    user_id: UserId
+    decision: ApprovalDecision
 
 
 class ThreadCreated(BaseModel):
@@ -73,12 +93,20 @@ def serialize_message(message: BaseMessage) -> HumanHistory | AIHistory | ToolHi
     raise ValueError(f"未知会话消息类型：{message.type}")
 
 
+class PendingApproval(BaseModel):
+    interrupt_id: str
+    proposal: ApprovalInterrupt
+
+
 class ThreadState(ThreadCreated):
     exists: bool
     next_nodes: tuple[str, ...]
     step_count: int
     messages: list[HumanHistory | AIHistory | ToolHistory]
     incomplete_turn: bool | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    pending_approval: PendingApproval | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
 
@@ -142,6 +170,11 @@ class Token(SSEPayload):
 class RunError(SSEPayload):
     event = "error"
     detail: str
+
+
+class InterruptEvent(SSEPayload, PendingApproval):
+    event = "interrupt"
+    thread_id: UUID
 
 
 class Done(SSEPayload):

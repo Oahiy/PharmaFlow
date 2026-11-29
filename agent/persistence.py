@@ -1,10 +1,11 @@
-"""Open a shared Postgres pool and initialize the LangGraph checkpointer."""
+"""Initialize LangGraph checkpoints and long-term memory on one Postgres pool."""
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.checkpoint.serde import _msgpack
+from langgraph.store.postgres import AsyncPostgresStore
 from psycopg import AsyncConnection
 from psycopg.rows import DictRow, dict_row
 from psycopg_pool import AsyncConnectionPool
@@ -34,3 +35,11 @@ async def setup_checkpointer(
     checkpointer = AsyncPostgresSaver(pool)
     await checkpointer.setup()
     return checkpointer
+
+
+async def setup_store(
+    pool: AsyncConnectionPool[AsyncConnection[DictRow]],
+) -> AsyncPostgresStore:
+    store = AsyncPostgresStore(pool)
+    await store.setup()
+    return store
