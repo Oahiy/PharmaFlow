@@ -26,6 +26,7 @@ from .context import (
     prepare_input,
     render_prompt,
     retained_messages,
+    without_skill_calls,
 )
 from .evidence.comparability import assess
 from .evidence.extraction import (
@@ -48,6 +49,7 @@ from .graph import (
 )
 from .mcp_client import MCP_LIT_MODE, MCP_SERVER
 from .references import cited_ids, observed_ids
+from .skills import SkillRegistry, skill_scope
 from .state import (
     AE_SUPPLEMENT_ID,
     ChatMessage,
@@ -72,6 +74,7 @@ MOL_ANALYST = "MolAnalyst"
 CRITIC = "Critic"
 REVIEW_AE = "ReviewAEEvidence"
 WORKER_NODES = {"lit": LIT_RESEARCHER, "mol": MOL_ANALYST}
+WORKER_SKILLS = {"lit": ("ae-comparability",), "mol": ("druglike-screening",)}
 AE_SUPPLEMENT_GOAL = "补充检索可比性核查指出的证据缺口与冲突来源。"
 AE_REPLAY_GUIDANCE = (
     "lit-mcp 当前使用录制回放。AE 核查和补检分配本地 search_evidence 定位论文。"
@@ -126,6 +129,17 @@ WORKER_PROMPTS = {
         "每条回复最多调用一次 run_python。遇到代码错误根据 traceback 修正，超时或内存超限时缩小规模。"
     ),
 }
+WORKER_CORE_PROMPTS = {
+    "lit": (
+        "你是 PharmaFlow LitResearcher。用本轮分配的业务工具完成文献、试验或说明书子任务。"
+        "保留用户指定的检索式、检索限制和数据口径。引用实际查到的出处。"
+    ),
+    "mol": (
+        "你是 PharmaFlow MolAnalyst。用本轮分配的业务工具完成候选分子类药性子任务。"
+        "从用户原始请求取得 SMILES 或数据集 ID。禁止手写 SMILES。"
+        "逐条结果按输入顺序呈现，保留每个输入的原标识和计算结果或解析错误。"
+    ),
+}
 AE_LIT_PROMPT = (
     "ClinicalTrials.gov 的严重和其他事件是全因数据，未按 CTCAE 分级。"
     "把用户给出的或 known_trials 中与本任务药物和人群匹配的 NCT 号原样传给 get_trial_adverse_events。"
@@ -172,14 +186,26 @@ def _lit_replays(tools: dict[str, BaseTool]) -> bool:
 
 
 def worker_system_prompt(
-    kind: TaskKind, tools: dict[str, BaseTool], *, adverse_events: bool = False
+    kind: TaskKind,
+    tools: dict[str, BaseTool],
+    *,
+    adverse_events: bool = False,
+    skill_instructions: str | None = None,
 ) -> str:
-    prompt = WORKER_PROMPTS[kind]
+    prompt = (
+        WORKER_PROMPTS[kind]
+        if skill_instructions is None
+        else WORKER_CORE_PROMPTS[kind]
+    )
     if kind == "lit" and adverse_events:
-        prompt += AE_LIT_PROMPT
+        if skill_instructions is None:
+            prompt += AE_LIT_PROMPT
         if _lit_replays(tools):
             prompt += AE_REPLAY_GUIDANCE
-    return prompt + WORKER_COMMON
+    prompt += WORKER_COMMON
+    if skill_instructions is not None:
+        prompt += f"\n\n{skill_instructions}"
+    return prompt
 
 
 def reporter_system_prompt(*, adverse_events: bool = False) -> str:
@@ -265,16 +291,25 @@ def _build_worker(
     settings: GraphSettings,
     summary_model: BaseChatModel | None,
     extraction_model: BaseChatModel,
+    skills: SkillRegistry | None,
 ) -> CompiledStateGraph:
+    scoped = skill_scope(skills, WORKER_SKILLS[kind], settings.skills_mode)
+
+    def task_tools(task: Subtask) -> list[BaseTool]:
+        return [*(available[name] for name in task.tools), *scoped.tools]
+
     async def react(state: WorkerState, config: RunnableConfig) -> dict:
         task = state["subtask"]
-        tools = [available[name] for name in task.tools]
+        tools = task_tools(task)
         model_with_tools = model.bind_tools(tools) if tools else model
         query = state.get("ae_query")
         system = "\n\n".join(
             (
                 worker_system_prompt(
-                    task.kind, available, adverse_events=query is not None
+                    kind,
+                    available,
+                    adverse_events=query is not None,
+                    skill_instructions=scoped.instructions,
                 ),
                 data_block("subtask", task.model_dump(mode="json")),
             )
@@ -330,7 +365,7 @@ def _build_worker(
         }
 
     async def tools(state: WorkerState, config: RunnableConfig) -> dict:
-        node = ToolNode([available[name] for name in state["subtask"].tools])
+        node = ToolNode(task_tools(state["subtask"]))
         updates = await execute_tools(
             node, {"messages": state["worker_messages"]}, config
         )
@@ -517,6 +552,8 @@ def build_multi_graph(
     settings: GraphSettings,
     summary_model: BaseChatModel | None,
     extraction_model: BaseChatModel | None,
+    *,
+    skills: SkillRegistry | None = None,
 ) -> CompiledStateGraph:
     assert extraction_model is not None
     catalog = tool_catalog(tools)
@@ -586,7 +623,13 @@ def build_multi_graph(
 
     def worker_node(kind: TaskKind, result_field: str):
         subgraph = _build_worker(
-            kind, model, catalog[kind], settings, summary_model, extraction_model
+            kind,
+            model,
+            catalog[kind],
+            settings,
+            summary_model,
+            extraction_model,
+            skills,
         )
 
         async def run_worker(state: WorkerInput, config: RunnableConfig) -> dict:
@@ -694,7 +737,7 @@ def build_multi_graph(
             if not settings.structured_worker_results:
                 report["messages"] = [
                     message_data(message, trim=settings.trim_tool_fields)
-                    for message in result.messages
+                    for message in without_skill_calls(result.messages)
                 ]
             reports.append(report)
         adverse_events = state.get("ae_query") is not None

@@ -6,6 +6,7 @@ from collections.abc import Iterable
 from langchain_core.messages import AIMessage, ToolMessage
 from pydantic import JsonValue
 
+from .skills import SKILL_TOOL_NAMES
 from .state import ChatMessage
 
 _UUID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
@@ -89,7 +90,11 @@ def payload_ids(
 def observed_ids(messages: Iterable[ChatMessage]) -> set[str]:
     ids: set[str] = set()
     for message in messages:
-        if isinstance(message, ToolMessage) and message.status == "success":
+        if (
+            isinstance(message, ToolMessage)
+            and message.status == "success"
+            and message.name not in SKILL_TOOL_NAMES
+        ):
             payload = structured_result(message)
             ids.update(payload_ids(message.content if payload is None else payload))
     return ids
@@ -98,6 +103,8 @@ def observed_ids(messages: Iterable[ChatMessage]) -> set[str]:
 def history_ids(messages: Iterable[ChatMessage]) -> set[str]:
     ids: set[str] = set()
     for message in messages:
+        if isinstance(message, ToolMessage) and message.name in SKILL_TOOL_NAMES:
+            continue
         payload = (
             structured_result(message) if isinstance(message, ToolMessage) else None
         )
@@ -106,5 +113,8 @@ def history_ids(messages: Iterable[ChatMessage]) -> set[str]:
         )
         if isinstance(message, AIMessage):
             for call in message.tool_calls:
-                ids.update(payload_ids(call["args"], datasets=True, skip_request=False))
+                if call["name"] not in SKILL_TOOL_NAMES:
+                    ids.update(
+                        payload_ids(call["args"], datasets=True, skip_request=False)
+                    )
     return ids

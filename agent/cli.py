@@ -23,6 +23,7 @@ async def chat(settings: AgentSettings, thread_id: str, max_steps: int) -> None:
     from .llm import create_extraction_llm, create_llm, create_summary_llm
     from .mcp_client import lit_env_from_process, open_mcp_tools
     from .persistence import open_connection_pool, setup_checkpointer
+    from .skills import load_skills
     from .state import TurnInput
 
     def print_reply(state: TurnInput) -> None:
@@ -33,6 +34,7 @@ async def chat(settings: AgentSettings, thread_id: str, max_steps: int) -> None:
             assert isinstance(last_message, AIMessage)
             print(f"PharmaFlow> {last_message.text}")
 
+    skills = load_skills()
     model = create_llm(settings.llm)
     thread_config: RunnableConfig = {"configurable": {"thread_id": thread_id}}
     async with open_connection_pool(settings.database_url.get_secret_value()) as pool:
@@ -45,6 +47,7 @@ async def chat(settings: AgentSettings, thread_id: str, max_steps: int) -> None:
                 settings=settings.graph,
                 summary_model=create_summary_llm(settings),
                 extraction_model=create_extraction_llm(settings),
+                skills=skills,
             )
             config: RunnableConfig = {
                 **thread_config,

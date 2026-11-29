@@ -25,6 +25,7 @@ from sandbox.tool import is_repairable_failure, sandbox_config
 
 from .config import GraphSettings
 from .context import DATA_INSTRUCTIONS, prepare_input, render_prompt
+from .skills import SkillRegistry, skill_scope
 from .state import AgentState, ChatMessage, HistorySummary, TurnInput
 
 SYSTEM_PROMPT = SystemMessage(
@@ -42,6 +43,13 @@ SYSTEM_PROMPT = SystemMessage(
         "遇到超时或内存超限，缩小计算或数据规模后再提交。"
         "用户要求每条输入只列一行时，在同一行给出结果或解析错误，每条只列一次。"
     )
+)
+SINGLE_SKILLS = ("ae-comparability", "druglike-screening")
+SINGLE_CORE_PROMPT = (
+    "你是 PharmaFlow Agent，负责临床安全性证据核查和候选分子的类药性筛选。"
+    "用工具取得证据和计算结果，保留用户指定的参数、顺序和输出格式，引用实际查到的出处。"
+    "分子分析使用用户提供的 SMILES 或数据集 ID。禁止手写 SMILES。"
+    "用户要求每条输入只列一行时，在同一行给出结果或解析错误，每条只列一次。"
 )
 STEP_LIMIT_MESSAGE = "已达到本轮步数上限，跳过这次工具调用。"
 PARALLEL_SANDBOX_MESSAGE = "每条回复只能执行一次 run_python，请等该次执行结束。"
@@ -226,7 +234,11 @@ async def execute_tools(
     return _append_tool_results(updates, errors)
 
 
-def single_system_prompt(settings: GraphSettings) -> str:
+def single_system_prompt(
+    settings: GraphSettings, *, skill_instructions: str | None = None
+) -> str:
+    if skill_instructions is not None:
+        return f"{SINGLE_CORE_PROMPT}\n\n{DATA_INSTRUCTIONS}\n\n{skill_instructions}"
     if settings.trim_tool_fields or settings.summarize_history:
         return f"{SYSTEM_PROMPT.text}\n\n{DATA_INSTRUCTIONS}"
     return SYSTEM_PROMPT.text
@@ -240,6 +252,7 @@ def build_graph(
     settings: GraphSettings = DEFAULT_GRAPH_SETTINGS,
     summary_model: BaseChatModel | None = None,
     extraction_model: BaseChatModel | None = None,
+    skills: SkillRegistry | None = None,
 ) -> CompiledStateGraph:
     if settings.summarize_history:
         assert summary_model is not None
@@ -249,19 +262,28 @@ def build_graph(
         from .multi import build_multi_graph
 
         return build_multi_graph(
-            model, tools, checkpointer, settings, summary_model, extraction_model
+            model,
+            tools,
+            checkpointer,
+            settings,
+            summary_model,
+            extraction_model,
+            skills=skills,
         )
 
+    scoped = skill_scope(skills, SINGLE_SKILLS, settings.skills_mode)
+    tools = [*tools, *scoped.tools]
     model_with_tools = model.bind_tools(tools)
     tool_node = ToolNode(tools)
     tool_schemas = [convert_to_openai_tool(tool) for tool in tools]
-    prompt = single_system_prompt(settings)
+    prompt = single_system_prompt(settings, skill_instructions=scoped.instructions)
+    system = SYSTEM_PROMPT if skills is None else SystemMessage(content=prompt)
 
     def render(
         messages: list[ChatMessage], summary: HistorySummary | None
     ) -> list[BaseMessage]:
         if not (settings.trim_tool_fields or settings.summarize_history):
-            return [SYSTEM_PROMPT, *messages]
+            return [system, *messages]
         index = max(
             i for i, message in enumerate(messages) if isinstance(message, HumanMessage)
         )

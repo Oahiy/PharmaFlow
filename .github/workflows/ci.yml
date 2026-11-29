@@ -43,6 +43,10 @@ jobs:
           version: "0.13.9"
       - run: uv python install 3.12
       - run: uv sync --locked
+      - name: Validate Agent Skills
+        run: |
+          uv run --locked skills-ref validate skills/ae-comparability
+          uv run --locked skills-ref validate skills/druglike-screening
       - run: uv run --locked ruff check .
       - run: uv run --locked ruff format --check .
       - run: uv run --locked pytest tests/unit

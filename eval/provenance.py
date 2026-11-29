@@ -13,18 +13,20 @@ from pydantic import JsonValue
 from agent.config import PROJECT_ROOT, AgentSettings, LLMSettings
 from agent.context import KEEP_UNITS, SUMMARY_PROMPT, TOKEN_BUDGET
 from agent.evidence.extraction import AE_EXTRACTOR, AE_EXTRACTOR_PROMPT
-from agent.graph import single_system_prompt
+from agent.graph import SINGLE_SKILLS, single_system_prompt
 from agent.llm import TEMPERATURE
 from agent.multi import (
     CRITIC,
     PLANNER,
     REPORTER,
     WORKER_NODES,
+    WORKER_SKILLS,
     planner_system_prompt,
     reporter_system_prompt,
     tool_catalog,
     worker_system_prompt,
 )
+from agent.skills import Skill, SkillRegistry, skill_references, skill_scope
 from mcp_servers.lit.config import LitSettings
 from rag.config import CHUNKS_PATH
 
@@ -54,8 +56,30 @@ def tool_schema_digest(tools: list[BaseTool]) -> str:
     return sha256(tool_schema_json.encode("utf-8")).hexdigest()
 
 
+def _prompt_digest(prompt: str) -> str:
+    return sha256(prompt.encode("utf-8")).hexdigest()
+
+
+def _skill_config(skill: Skill) -> dict[str, JsonValue]:
+    document = f"{skill.metadata.model_dump_json()}\n{skill.body}"
+    digest = content_digest(
+        [
+            ("SKILL.md", document.encode("utf-8")),
+            *((path, text.encode("utf-8")) for path, text in skill_references(skill)),
+        ]
+    )
+    return {
+        "name": skill.metadata.name,
+        "description": skill.metadata.description,
+        "sha256": digest,
+    }
+
+
 def graph_config(
-    settings: AgentSettings, tools: list[BaseTool]
+    settings: AgentSettings,
+    tools: list[BaseTool],
+    *,
+    skills: SkillRegistry | None = None,
 ) -> dict[str, JsonValue]:
     graph = settings.graph
     model = public_model_config(settings.llm)
@@ -70,31 +94,41 @@ def graph_config(
             REPORTER: reporter_system_prompt(),
         }
         for kind, name in WORKER_NODES.items():
-            prompts[name] = worker_system_prompt(kind, catalog[kind])
-            worker_tools[name] = tool_schema_digest(list(catalog[kind].values()))
+            available = catalog[kind]
+            scoped = skill_scope(skills, WORKER_SKILLS[kind], graph.skills_mode)
+            prompts[name] = worker_system_prompt(
+                kind, available, skill_instructions=scoped.instructions
+            )
+            worker_tools[name] = tool_schema_digest(
+                [*available.values(), *scoped.tools]
+            )
+            if kind == "lit":
+                ae_prompts[name] = _prompt_digest(
+                    worker_system_prompt(
+                        kind,
+                        available,
+                        adverse_events=True,
+                        skill_instructions=scoped.instructions,
+                    )
+                )
         models.update({node: model for node in prompts})
         models[CRITIC] = None
         extraction = settings.extraction_llm
         assert extraction is not None
         prompts[AE_EXTRACTOR] = AE_EXTRACTOR_PROMPT
         models[AE_EXTRACTOR] = public_model_config(extraction)
-        ae_prompts = {
-            name: sha256(prompt.encode("utf-8")).hexdigest()
-            for name, prompt in {
-                WORKER_NODES["lit"]: worker_system_prompt(
-                    "lit", catalog["lit"], adverse_events=True
-                ),
-                REPORTER: reporter_system_prompt(adverse_events=True),
-            }.items()
-        }
+        ae_prompts[REPORTER] = _prompt_digest(
+            reporter_system_prompt(adverse_events=True)
+        )
     else:
-        prompts = {"agent": single_system_prompt(graph)}
+        scoped = skill_scope(skills, SINGLE_SKILLS, graph.skills_mode)
+        prompts = {
+            "agent": single_system_prompt(graph, skill_instructions=scoped.instructions)
+        }
         models["agent"] = model
         legacy = {
-            "system_prompt_sha256": sha256(
-                prompts["agent"].encode("utf-8")
-            ).hexdigest(),
-            "tool_schema_sha256": tool_schema_digest(tools),
+            "system_prompt_sha256": _prompt_digest(prompts["agent"]),
+            "tool_schema_sha256": tool_schema_digest([*tools, *scoped.tools]),
         }
 
     summary = settings.summary_llm
@@ -102,7 +136,7 @@ def graph_config(
         prompts["summary"] = SUMMARY_PROMPT
         models["summary"] = public_model_config(summary)
 
-    return {
+    config: dict[str, JsonValue] = {
         **legacy,
         "graph_mode": graph.mode,
         "node_models": models,
@@ -114,12 +148,17 @@ def graph_config(
             "keep_units": KEEP_UNITS,
         },
         "node_system_prompt_sha256": {
-            node: sha256(prompt.encode("utf-8")).hexdigest()
-            for node, prompt in prompts.items()
+            node: _prompt_digest(prompt) for node, prompt in prompts.items()
         },
         "worker_tool_schema_sha256": worker_tools,
         "ae_node_system_prompt_sha256": ae_prompts,
     }
+    if skills is not None:
+        config["skills"] = {
+            "mode": graph.skills_mode,
+            "items": [_skill_config(skills[name]) for name in sorted(skills)],
+        }
+    return config
 
 
 def run_config(
@@ -130,11 +169,12 @@ def run_config(
     max_steps: int,
     commit: str,
     tools: list[BaseTool],
+    skills: SkillRegistry | None = None,
 ) -> dict[str, JsonValue]:
     model_config = public_model_config(settings.llm)
     return {
         **model_config,
-        **graph_config(settings, tools),
+        **graph_config(settings, tools, skills=skills),
         "max_steps": max_steps,
         "lit_mode": lit.mode,
         "recordings_dir": str(lit.recordings_dir),

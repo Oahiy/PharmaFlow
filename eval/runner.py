@@ -38,6 +38,7 @@ from agent.config import AgentSettings, git_commit
 from agent.graph import build_graph, is_multi_graph, turn_recursion_limit
 from agent.mcp_client import open_mcp_tools
 from agent.persistence import open_connection_pool, setup_checkpointer
+from agent.skills import load_skills
 from agent.state import MultiState, TurnInput
 from agent.tracing import LANGFUSE_KEYS, CallbackFactory, trace_config
 from mcp_servers.chem.models import ExportPropertiesResult
@@ -316,6 +317,7 @@ async def run_suite(
         case.category == "self_healing" for case in suite.cases
     ):
         raise ValueError("多智能体模式暂不支持自愈评测用例。")
+    skills = load_skills()
     lit = LitSettings(mode="replay", recordings_dir=recordings_dir.resolve())
     rag = RagSettings.from_env()
     lit_env = {
@@ -343,6 +345,7 @@ async def run_suite(
                 max_steps=MAX_STEPS,
                 commit=commit,
                 tools=agent_tools,
+                skills=skills,
             )
             tools_by_name = {tool.name: tool for tool in agent_tools}
             graph = build_graph(
@@ -352,6 +355,7 @@ async def run_suite(
                 settings=settings.graph,
                 summary_model=summary_model,
                 extraction_model=extraction_model,
+                skills=skills,
             )
             async with pool.connection() as conn:
                 await start_run(

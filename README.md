@@ -54,6 +54,43 @@ uv run --offline --locked --no-sync --no-env-file streamlit run ui/app.py
 
 刷新时，历史接口从各轮已完成的父图检查点恢复工具记录和图表，按 Planner 的子任务顺序展示，每轮用户消息只出现一次。上一轮待执行或中途出错时，仍可看到该轮原始问题和已回传的工具结果。恢复执行后 Reporter 才会补上答复。Streamlit 重跑会再次读取历史接口，服务端在有历史分支时会扫描该会话的父图检查点，读取成本随会话长度增加。
 
+## Agent Skills
+
+`skills/ae-comparability/` 包含不良事件核查流程和 CTCAE 参考资料。`skills/druglike-screening/` 包含类药性筛选和派生数据分析流程。每个目录的 `SKILL.md` 定义技能名称、描述和操作说明。 [Agent Skills 规范](https://agentskills.io/specification)
+
+CLI、API 和评测默认使用 `AGENT_SKILLS_MODE=on_demand`。单 Agent 可加载两个技能，LitResearcher 加载不良事件核查技能，MolAnalyst 加载类药性筛选技能。需要对照常驻上下文的 token 开销时，使用 `AGENT_SKILLS_MODE=inline` 启动相同入口。此模式把说明和参考资料随系统提示词发送。可在 Langfuse 对照首次模型调用的 `context_estimated_input_tokens`，并在按需模式的 trace 中核对 `load_skill`、可选的 `read_skill_file` 和后续业务工具调用。
+
+### Claude Code 和 Kiro
+
+将 `skills/` 中的两个技能目录完整复制到项目的 `.claude/skills/` 或 `.kiro/skills/`。分别在项目根目录的 `.mcp.json` 或 `.kiro/settings/mcp.json` 配置下列两个 stdio 服务。把 `/path/to/PharmaFlow` 换成本地项目绝对路径。lit-mcp 使用本地回放、已建好的 Qdrant 索引和 FastEmbed 缓存。 [Claude Code Skills](https://code.claude.com/docs/en/skills) [Claude Code MCP](https://code.claude.com/docs/en/mcp) [Kiro Skills](https://kiro.dev/docs/skills/) [Kiro MCP](https://kiro.dev/docs/mcp/configuration/)
+
+```json
+{
+  "mcpServers": {
+    "lit-mcp": {
+      "command": "uv",
+      "args": ["--directory", "/path/to/PharmaFlow", "run", "--locked", "--no-env-file", "-m", "mcp_servers.lit.server"],
+      "env": {
+        "FASTMCP_ENV_FILE": "/dev/null",
+        "LIT_MCP_MODE": "replay",
+        "LIT_MCP_RECORDINGS_DIR": "data/lit_recordings",
+        "QDRANT_URL": "http://127.0.0.1:6333",
+        "FASTEMBED_CACHE_PATH": ".cache/fastembed"
+      }
+    },
+    "chem-mcp": {
+      "command": "uv",
+      "args": ["--directory", "/path/to/PharmaFlow", "run", "--locked", "--no-env-file", "-m", "mcp_servers.chem.server"],
+      "env": {"FASTMCP_ENV_FILE": "/dev/null"}
+    }
+  }
+}
+```
+
+在客户端调用 `/druglike-screening`，然后要求用默认 Lipinski 和 PAINS 条件筛选 `candidates`。需要执行自定义统计或画图时，通过 PharmaFlow 使用 `run_python`。
+
+Kiro IDE 端到端验收通过。激活 `druglike-screening` 后调用 `chem-mcp` 的 `filter_druglike`，按默认 Lipinski 和 PAINS 条件筛选 `candidates`，总数 50，通过 16，与 S02 一致。 [S02 验收用例](eval/cases/S02.yaml)
+
 ## 演示代码自愈与图表
 
 在 Streamlit 侧栏上传 `data/candidates.csv`，发送下面的演示消息。给定起始脚本里的大写 `QED` 列用于触发 `KeyError`，派生 CSV 提供的是小写 `qed`。

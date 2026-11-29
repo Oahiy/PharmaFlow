@@ -98,6 +98,7 @@ class DatabaseSettings(BaseModel):
 
 
 type GraphMode = Literal["single", "multi"]
+type SkillsMode = Literal["on_demand", "inline"]
 
 
 class GraphSettings(BaseModel):
@@ -107,6 +108,7 @@ class GraphSettings(BaseModel):
     trim_tool_fields: bool = False
     structured_worker_results: bool = True
     summarize_history: bool = False
+    skills_mode: SkillsMode = "on_demand"
 
     @classmethod
     def from_env(cls) -> Self:
@@ -118,6 +120,7 @@ class GraphSettings(BaseModel):
                     "AGENT_STRUCTURED_WORKER_RESULTS", "true"
                 ),
                 "summarize_history": os.getenv("AGENT_SUMMARIZE_HISTORY", "false"),
+                "skills_mode": os.getenv("AGENT_SKILLS_MODE", "on_demand"),
             }
         )
 

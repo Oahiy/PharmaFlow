@@ -37,9 +37,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     from agent.llm import create_extraction_llm, create_llm, create_summary_llm
     from agent.mcp_client import lit_env_from_process, open_mcp_tools
     from agent.persistence import open_connection_pool, setup_checkpointer
+    from agent.skills import load_skills
     from agent.tracing import langfuse_turn_trace, open_langfuse
     from sandbox.tool import create_run_python_tool
 
+    skills = load_skills()
     async with open_langfuse(required=False) as langfuse:
         app.state.trace_for_thread = None
         if langfuse is not None:
@@ -63,6 +65,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                     settings=settings.graph,
                     summary_model=create_summary_llm(settings),
                     extraction_model=create_extraction_llm(settings),
+                    skills=skills,
                 )
                 yield
 

@@ -8,6 +8,7 @@ from langchain_core.messages import AIMessage, AnyMessage, ToolMessage
 from pydantic import JsonValue, ValidationError
 
 from agent.graph import STEP_LIMIT_MESSAGE
+from agent.skills import SKILL_TOOL_NAMES
 from agent.state import MultiState, ordered_results
 from sandbox.models import MAX_REPAIR_ROUNDS, RUN_PYTHON
 from sandbox.tool import is_repairable_failure
@@ -151,8 +152,27 @@ def assess_path(
     assigned: dict[str, ObservedCall] = {}
     matched: list[tuple[ExpectedCall, ObservedCall]] = []
     selection_issues: list[JsonValue] = []
+    call_issues: list[JsonValue] = []
     failures: set[FailureType] = set()
     for call in calls:
+        if call.name in SKILL_TOOL_NAMES:
+            result = call.result
+            if result is None or result.status == "error":
+                message = None if result is None else result.text
+                failures.add(
+                    "step_limit" if message == STEP_LIMIT_MESSAGE else "tool_error"
+                )
+                call_issues.append(
+                    {
+                        "step": None,
+                        "tool": call.name,
+                        "tool_call_id": call.id,
+                        "args": call.args,
+                        "parameter_error": None,
+                        "tool_message": message,
+                    }
+                )
+            continue
         steps = by_tool[call.name]
         if not steps:
             selection_issues.append(f"未预期的工具 {call.name!r}（{call.id}）。")
@@ -179,7 +199,6 @@ def assess_path(
     if not calls and answer is None:
         selection_issues.append("Agent 未给出回答或工具调用。")
 
-    call_issues: list[JsonValue] = []
     for step, call in matched:
         available: dict[str, ObservedCall] = {}
         for dependency in sorted(step.dependencies):

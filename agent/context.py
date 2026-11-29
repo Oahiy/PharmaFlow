@@ -1,7 +1,7 @@
 """Project full checkpointed messages into token-budgeted model inputs."""
 
 import json
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from typing import NamedTuple
 
 from langchain_core.language_models import BaseChatModel
@@ -17,6 +17,7 @@ from langchain_core.runnables import RunnableConfig
 from pydantic import JsonValue
 
 from .references import history_ids, structured_result
+from .skills import SKILL_TOOL_NAMES
 from .state import ChatMessage, DialogueHistory, HistorySummary
 
 TOKEN_BUDGET = 6144
@@ -107,13 +108,40 @@ def message_data(message: ChatMessage, *, trim: bool) -> dict[str, JsonValue]:
 
 
 def tool_data_message(message: ChatMessage, *, trim: bool) -> ChatMessage:
-    if isinstance(message, ToolMessage):
+    if isinstance(message, ToolMessage) and message.name not in SKILL_TOOL_NAMES:
         data = {"content": _tool_content(message, trim=trim)}
         # Chat Completions carries the call ID but omits ToolMessage.status.
         if message.status == "error":
             data["status"] = message.status
         return message.model_copy(update={"content": data_block("tool_result", data)})
     return message
+
+
+def without_skill_calls(messages: list[ChatMessage]) -> Iterator[ChatMessage]:
+    """Omit local skill exchanges when sharing a transcript with another role."""
+    for message in messages:
+        if isinstance(message, ToolMessage) and message.name in SKILL_TOOL_NAMES:
+            continue
+        if isinstance(message, AIMessage) and any(
+            call["name"] in SKILL_TOOL_NAMES
+            for call in (*message.tool_calls, *message.invalid_tool_calls)
+        ):
+            calls = [
+                call
+                for call in message.tool_calls
+                if call["name"] not in SKILL_TOOL_NAMES
+            ]
+            invalid = [
+                call
+                for call in message.invalid_tool_calls
+                if call["name"] not in SKILL_TOOL_NAMES
+            ]
+            if not (message.content or calls or invalid):
+                continue
+            message = message.model_copy(
+                update={"tool_calls": calls, "invalid_tool_calls": invalid}
+            )
+        yield message
 
 
 def retained_messages(
@@ -213,7 +241,10 @@ async def prepare_input(
                 "summarize",
                 {
                     "previous_summary": None if summary is None else summary.text,
-                    "messages": [message_data(message, trim=trim) for message in older],
+                    "messages": [
+                        message_data(message, trim=trim)
+                        for message in without_skill_calls(older)
+                    ],
                 },
             )
         ),
