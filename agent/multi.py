@@ -1,5 +1,6 @@
 """Plan independent work, run checkpointed ReAct branches, and report their results."""
 
+from collections.abc import Iterator
 from typing import Literal
 
 from langchain_core.language_models import BaseChatModel
@@ -12,7 +13,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.prebuilt import ToolNode
 from langgraph.types import Overwrite, Send
-from pydantic import ValidationError
+from pydantic import JsonValue, ValidationError
 
 from sandbox.models import RUN_PYTHON
 
@@ -26,6 +27,17 @@ from .context import (
     render_prompt,
     retained_messages,
 )
+from .evidence.comparability import assess
+from .evidence.extraction import (
+    extract_batch,
+    extract_pubmed_documents,
+    merge_pubmed_chunks,
+    pubmed_chunks,
+)
+from .evidence.models import EvidenceBatch, unique_evidence
+from .evidence.registry import trials_for
+from .evidence.report import comparison_data, render_ae_report
+from .evidence.supplement import supplementary_requests
 from .graph import (
     MAX_CRITIC_RETURNS,
     MULTI_GRAPH_NAME,
@@ -34,9 +46,10 @@ from .graph import (
     react_reply,
     requests_tools,
 )
-from .mcp_client import MCP_SERVER
+from .mcp_client import MCP_LIT_MODE, MCP_SERVER
 from .references import cited_ids, observed_ids
 from .state import (
+    AE_SUPPLEMENT_ID,
     ChatMessage,
     CriticIssue,
     DialogueHistory,
@@ -57,7 +70,14 @@ REPORTER = "Reporter"
 LIT_RESEARCHER = "LitResearcher"
 MOL_ANALYST = "MolAnalyst"
 CRITIC = "Critic"
+REVIEW_AE = "ReviewAEEvidence"
 WORKER_NODES = {"lit": LIT_RESEARCHER, "mol": MOL_ANALYST}
+AE_SUPPLEMENT_GOAL = "补充检索可比性核查指出的证据缺口与冲突来源。"
+AE_REPLAY_GUIDANCE = (
+    "lit-mcp 当前使用录制回放。AE 核查和补检分配本地 search_evidence 定位论文。"
+    "需要登记结果时分配 get_trial_adverse_events，由已知试验登记表提供 NCT。"
+    "只有用户要求原样提交完整外部检索式时，AE 子任务才分配或调用 search_pubmed 或 search_trials。"
+)
 
 PLANNER_PROMPT = (
     "你是 PharmaFlow Planner，负责安排临床安全性证据核查和候选分子的类药性筛选。"
@@ -74,6 +94,12 @@ PLANNER_PROMPT = (
     "如果脚本需要新的分子性质数据，同时分配 export_properties。\n"
     "将用户指定的查询参数和输出要求交给 worker。"
     "worker 会读取原始用户消息和对话历史，由它们取得原样参数。无需工具时返回空列表。"
+    "用户点名药物并要求核查、计算或对比其不良事件发生率时填写 ae_query，"
+    "包括仅依据已知 NCT 登记表的核查。drugs 至少有一种用户点名的药物。"
+    "仅按参数查表、逐组抄报原始人数，或需要先从工具结果确定药物时，省略 ae_query，按原请求规划工具链。"
+    "只填用户明确限定的条件，terms 使用英文术语，用户未指定具体事件时用空列表。"
+    "填写 ae_query 后至少安排一个 lit 子任务。涉及论文时分配 search_evidence 检索本地证据库。"
+    "核对不良事件登记结果时分配 get_trial_adverse_events，原样保留用户已给出的 NCT 号。"
     + DATA_INSTRUCTIONS
 )
 WORKER_PROMPTS = {
@@ -89,15 +115,30 @@ WORKER_PROMPTS = {
         "你是 PharmaFlow MolAnalyst。完成候选分子类药性子任务。"
         "从用户的原始消息读取 SMILES 或数据集 ID，内置候选集 ID 为 candidates。"
         "性质计算、Lipinski 和 PAINS 筛选使用 chem-mcp。自定义排序、统计或画图才使用 run_python。"
+        "逐条计算按输入顺序呈现。用户要求每条输入只列一行时，"
+        "每行只写该输入的原标识和结果或解析错误，答复在最后一个结果行结束。"
         "用默认条件筛选时省略 thresholds，同一份数据和条件只调用一次 filter_druglike。"
         "按结果中 passes_filter 为 true 的项计数。"
         "需要新的分子性质数据时，先用 export_properties，再把派生数据集 ID 传给 run_python。"
         "历史回答给出本次所需的派生数据集 ID 时可直接复用。"
-        "报告被排除的非法 SMILES 行，导出结果的派生数据集 ID 为空时结束该项分析。"
+        "导出性质时报告被排除的非法 SMILES 行。派生数据集 ID 为空时结束该项分析。"
         "脚本读取 /work/input 下的数据，禁止手写 SMILES。图表保存为 /work/output 下的 PNG。"
         "每条回复最多调用一次 run_python。遇到代码错误根据 traceback 修正，超时或内存超限时缩小规模。"
     ),
 }
+AE_LIT_PROMPT = (
+    "ClinicalTrials.gov 的严重和其他事件是全因数据，未按 CTCAE 分级。"
+    "把用户给出的或 known_trials 中与本任务药物和人群匹配的 NCT 号原样传给 get_trial_adverse_events。"
+    "核查具体不良事件时，按每个查询术语传入 term，再检查 matched_count 与 returned_count。"
+    "分级的治疗相关数据优先用 search_evidence 查本地 PubMed 摘要。"
+    "逐药构造英文题名式检索词定位摘要，使用药物通用名、对照药、疾病全称、试验分期和已知试验名。"
+    "先定位试验论文，再用同一篇的 METHODS 和结果段核对分母、分期和事件。"
+    "只有结果片段时，用已知 NCT 或论文题名继续查同一篇的方法段。"
+    "若已查到对应论文但未报告指定指标，说明缺口并结束该项检索。"
+    "要查分级表时用 get_label_section 获取 adverse_reactions_table，并按表题确认试验。"
+    "search_evidence 只从 PubMed 块抽取结构化记录，试验和说明书数据需调用各自专用工具。"
+    "程序负责抽取发生率，结论中说明已查的来源、各来源的口径和仍需补充的证据。"
+)
 WORKER_COMMON = (
     "用子任务数据块确定工作范围，按用户的原始请求确定精确参数和展示要求。"
     "工具调用结束后直接给出结论正文，保留 Reporter 需要的数字、错误和引用。"
@@ -108,13 +149,45 @@ REPORTER_PROMPT = (
     "你是 PharmaFlow Reporter。根据本轮用户问题、对话历史和 worker 的结论写中文答复。"
     "遵守用户指定的语言、顺序、字段、数量和格式，保留结论里的数值和实际出处。"
     "只用已核实的出处支持结论。缺结果时说明缺什么，工具出错时说明原始问题。"
-    "如果每条输入只需一行，在同一行给出结果或解析错误，每条只列一次。"
-    + DATA_INSTRUCTIONS
+    "可根据格式直接判断输入无效时，明确指出错误和要求的格式。NCT 号由 NCT 加 8 位数字组成。"
+    "用户指定条目数时，只列请求的条目。总命中数和实际返回数各写一行，例如“本次返回 N 条”。"
+    "用户要求每条输入只列一行时，把标识和结果或解析错误写在同一行。"
+    "输入标识在整份答复中只出现一次，包括无效输入。逐行结果写完即结束。"
+)
+AE_REPORTER_PROMPT = (
+    "程序会附上不良事件对比表和核查结果。"
+    "正文说明哪些数据可以比较、哪些差异来自口径、还缺什么证据，以及冲突可能的原因。"
+    "仅对 gaps 中的项目报告同口径证据缺口。incomplete_trial_tables 表示登记表截断，覆盖仍待核实。"
+    "正文用简短段落聚焦本轮查询指标。所有表格和逐行数据由程序附加。"
+    "发生率以核查记录为准，每个数字都附上出处。按事件术语分开说明，各行患者可能重叠。"
+    "跨试验并列说明各自结果和口径，不推断药物间的相对风险。"
 )
 
 
-def worker_system_prompt(kind: TaskKind) -> str:
-    return WORKER_PROMPTS[kind] + WORKER_COMMON
+def _lit_replays(tools: dict[str, BaseTool]) -> bool:
+    return any(
+        tool.metadata is not None and tool.metadata.get(MCP_LIT_MODE) == "replay"
+        for tool in tools.values()
+    )
+
+
+def worker_system_prompt(
+    kind: TaskKind, tools: dict[str, BaseTool], *, adverse_events: bool = False
+) -> str:
+    prompt = WORKER_PROMPTS[kind]
+    if kind == "lit" and adverse_events:
+        prompt += AE_LIT_PROMPT
+        if _lit_replays(tools):
+            prompt += AE_REPLAY_GUIDANCE
+    return prompt + WORKER_COMMON
+
+
+def reporter_system_prompt(*, adverse_events: bool = False) -> str:
+    return (
+        REPORTER_PROMPT
+        + (AE_REPORTER_PROMPT if adverse_events else "")
+        + DATA_INSTRUCTIONS
+    )
 
 
 type ToolCatalog = dict[TaskKind, dict[str, BaseTool]]
@@ -137,7 +210,10 @@ def tool_catalog(tools: list[BaseTool]) -> ToolCatalog:
 
 
 def planner_system_prompt(catalog: ToolCatalog) -> str:
-    return f"{PLANNER_PROMPT}\n\n" + data_block(
+    prompt = PLANNER_PROMPT
+    if _lit_replays(catalog["lit"]):
+        prompt = f"{prompt}\n\n{AE_REPLAY_GUIDANCE}"
+    return f"{prompt}\n\n" + data_block(
         "available_tools",
         {kind: list(available) for kind, available in catalog.items()},
     )
@@ -163,12 +239,22 @@ def _feedback_message(feedback: list[CriticIssue]) -> HumanMessage | None:
         parts.append("补充缺失的结论。")
     if any(issue.kind == "unverified_ids" for issue in feedback):
         parts.append("核实或删除下列未在工具结果中出现的 ID。")
-    parts.append(
-        data_block(
-            "critic_feedback",
-            [{"subtask_id": issue.subtask_id, "ids": issue.ids} for issue in feedback],
+    entries: list[JsonValue] = []
+    ae_feedback = False
+    for issue in feedback:
+        entry: dict[str, JsonValue] = {"subtask_id": issue.subtask_id, "ids": issue.ids}
+        if issue.request is not None:
+            entry.update(kind=issue.kind, request=issue.request.model_dump(mode="json"))
+            ae_feedback = True
+        entries.append(entry)
+    if ae_feedback:
+        parts.append("按下列缺口补充检索，报告找到或仍缺失的来源。")
+    if any(issue.kind == "trial_table_truncated" for issue in feedback):
+        parts.append(
+            "对每条 trial_table_truncated 调用 get_trial_adverse_events，"
+            "使用 request 中给出的 nct_id、term 和 category。"
         )
-    )
+    parts.append(data_block("critic_feedback", entries))
     return HumanMessage(content="\n\n".join(parts))
 
 
@@ -178,17 +264,34 @@ def _build_worker(
     available: dict[str, BaseTool],
     settings: GraphSettings,
     summary_model: BaseChatModel | None,
+    extraction_model: BaseChatModel,
 ) -> CompiledStateGraph:
     async def react(state: WorkerState, config: RunnableConfig) -> dict:
         task = state["subtask"]
         tools = [available[name] for name in task.tools]
         model_with_tools = model.bind_tools(tools) if tools else model
+        query = state.get("ae_query")
         system = "\n\n".join(
             (
-                worker_system_prompt(task.kind),
+                worker_system_prompt(
+                    task.kind, available, adverse_events=query is not None
+                ),
                 data_block("subtask", task.model_dump(mode="json")),
             )
         )
+        if kind == "lit" and query is not None:
+            system += "\n\n" + data_block("ae_query", query.model_dump(mode="json"))
+            system += "\n\n" + data_block(
+                "known_trials",
+                [
+                    {
+                        "drug": trial.drug,
+                        "trial_name": trial.name,
+                        "trial_id": trial.nct_id,
+                    }
+                    for trial in trials_for(query.drugs, query)
+                ],
+            )
         feedback = _feedback_message(state["feedback"])
 
         def render(
@@ -234,12 +337,30 @@ def _build_worker(
         assert isinstance(updates, dict)
         return {"worker_messages": updates["messages"]}
 
-    def route(state: WorkerState) -> Literal["tools", "finalize"]:
+    def route(state: WorkerState) -> Literal["tools", "extract", "finalize"]:
         if state["worker_steps"] < state["worker_max_steps"] and requests_tools(
             state["worker_messages"][-1]
         ):
             return "tools"
-        return "finalize"
+        return (
+            "extract"
+            if kind == "lit" and state.get("ae_query") is not None
+            else "finalize"
+        )
+
+    async def extract(
+        state: WorkerState, config: RunnableConfig
+    ) -> dict[str, EvidenceBatch]:
+        query = state["ae_query"]
+        assert query is not None
+        batch = await extract_batch(
+            state["worker_messages"],
+            state["extraction"],
+            query,
+            extraction_model,
+            config,
+        )
+        return {"extraction": batch}
 
     def finalize(state: WorkerState) -> dict[str, WorkerResult]:
         messages = state["worker_messages"]
@@ -255,6 +376,9 @@ def _build_worker(
                 observed_ids=sorted(observed_ids(messages)),
                 messages=messages,
                 summary=state["worker_summary"],
+                extraction=state["extraction"]
+                if kind == "lit" and state.get("ae_query") is not None
+                else None,
             )
         }
 
@@ -263,13 +387,18 @@ def _build_worker(
     graph.add_node("tools", tools)
     graph.add_node("finalize", finalize)
     graph.add_edge(START, "react")
-    graph.add_conditional_edges("react", route)
+    routes = ["tools", "finalize"]
+    if kind == "lit":
+        graph.add_node("extract", extract)
+        graph.add_edge("extract", "finalize")
+        routes.append("extract")
+    graph.add_conditional_edges("react", route, routes)
     graph.add_edge("tools", "react")
     graph.add_edge("finalize", END)
     return graph.compile(name=f"{WORKER_NODES[kind]}ReAct")
 
 
-def _check_results(state: MultiState) -> dict:
+def _check_results(state: MultiState) -> list[CriticIssue]:
     results = results_by_task(state)
     verified = {
         identifier for result in results.values() for identifier in result.observed_ids
@@ -279,15 +408,32 @@ def _check_results(state: MultiState) -> dict:
         result = results.get(task.id)
         if result is None or result.conclusion is None:
             issues.append(
-                CriticIssue(subtask_id=task.id, kind="missing_result", ids=[])
+                CriticIssue(
+                    subtask_id=task.id, kind="missing_result", ids=[], request=None
+                )
             )
         else:
             invalid = sorted(set(result.cited_ids) - verified)
             if invalid:
                 issues.append(
-                    CriticIssue(subtask_id=task.id, kind="unverified_ids", ids=invalid)
+                    CriticIssue(
+                        subtask_id=task.id,
+                        kind="unverified_ids",
+                        ids=invalid,
+                        request=None,
+                    )
                 )
-    return {"issues": issues, "critique_passes": state["critique_passes"] + 1}
+    return issues
+
+
+def _evidence_batches(state: MultiState) -> Iterator[EvidenceBatch]:
+    for result in state["evidence_results"]:
+        batch = result.extraction
+        assert batch is not None
+        yield batch
+    joined = state.get("ae_joined_extraction")
+    if joined is not None:
+        yield joined
 
 
 def _dispatch(state: MultiState, selected: list[Subtask]) -> list[Send]:
@@ -308,6 +454,8 @@ def _dispatch(state: MultiState, selected: list[Subtask]) -> list[Send]:
             "worker_summary": None if prior is None else prior.summary,
             "worker_steps": 0,
             "worker_max_steps": state["max_steps"],
+            "ae_query": state.get("ae_query"),
+            "extraction": None if prior is None else prior.extraction,
         }
         branches.append(Send(WORKER_NODES[task.kind], payload))
     return branches
@@ -315,6 +463,10 @@ def _dispatch(state: MultiState, selected: list[Subtask]) -> list[Send]:
 
 def _after_plan(state: MultiState) -> list[Send] | Literal["Reporter"]:
     return _dispatch(state, state["tasks"]) if state["tasks"] else REPORTER
+
+
+def _after_worker(state: MultiState) -> Literal["Critic", "ReviewAEEvidence"]:
+    return CRITIC if state.get("ae_query") is None else REVIEW_AE
 
 
 def _after_critic(state: MultiState) -> list[Send] | Literal["Reporter"]:
@@ -325,12 +477,37 @@ def _after_critic(state: MultiState) -> list[Send] | Literal["Reporter"]:
 
 
 def _issue_details(issues: list[CriticIssue]) -> list[str]:
-    return [
-        f"{issue.subtask_id} 缺少结论"
-        if issue.kind == "missing_result"
-        else f"{issue.subtask_id} 的引用未出现在工具结果中（{'、'.join(issue.ids)}）"
-        for issue in issues
-    ]
+    details = []
+    for issue in issues:
+        match issue.kind:
+            case "missing_result":
+                details.append(f"{issue.subtask_id} 缺少结论")
+            case "unverified_ids":
+                details.append(
+                    f"{issue.subtask_id} 的引用未出现在工具结果中（{'、'.join(issue.ids)}）"
+                )
+            case "trial_table_truncated":
+                assert issue.request is not None
+                details.append(
+                    f"{issue.request.nct_id} 的 {issue.request.term} 登记表覆盖待核实"
+                )
+            case "missing_evidence" | "unexplained_conflict":
+                assert issue.request is not None
+                term = "汇总" if issue.request.term is None else issue.request.term
+                reason = (
+                    "证据缺失"
+                    if issue.kind == "missing_evidence"
+                    else "来源间区间冲突待核查"
+                )
+                details.append(f"{issue.request.drug} {term} {reason}")
+    return details
+
+
+def _worker_recursion_limit(state: WorkerInput) -> int:
+    limit = react_recursion_limit(state["worker_max_steps"])
+    if state["subtask"].kind == "lit" and state.get("ae_query") is not None:
+        return limit + 1
+    return limit
 
 
 def build_multi_graph(
@@ -339,9 +516,17 @@ def build_multi_graph(
     checkpointer: BaseCheckpointSaver,
     settings: GraphSettings,
     summary_model: BaseChatModel | None,
+    extraction_model: BaseChatModel | None,
 ) -> CompiledStateGraph:
+    assert extraction_model is not None
     catalog = tool_catalog(tools)
     tool_names = {kind: set(available) for kind, available in catalog.items()}
+    lit_replays = _lit_replays(catalog["lit"])
+    supplement_tools = [
+        name
+        for name in catalog["lit"]
+        if not lit_replays or name not in {"search_pubmed", "search_trials"}
+    ]
     schema = convert_to_openai_tool(Plan)
     structured = model.with_structured_output(
         schema, method="function_calling", include_raw=True
@@ -393,17 +578,23 @@ def build_multi_graph(
             "issues": [],
             "critique_passes": 0,
             "reporter_unverified_ids": [],
+            "ae_query": plan.ae_query,
+            "ae_comparison": None,
+            "ae_requested": [],
+            "ae_joined_extraction": None,
         }
 
     def worker_node(kind: TaskKind, result_field: str):
-        subgraph = _build_worker(kind, model, catalog[kind], settings, summary_model)
+        subgraph = _build_worker(
+            kind, model, catalog[kind], settings, summary_model, extraction_model
+        )
 
         async def run_worker(state: WorkerInput, config: RunnableConfig) -> dict:
             output = await subgraph.ainvoke(
                 state,
                 {
                     **config,
-                    "recursion_limit": react_recursion_limit(state["worker_max_steps"]),
+                    "recursion_limit": _worker_recursion_limit(state),
                     "metadata": {
                         **config.get("metadata", {}),
                         "subtask_id": state["subtask"].id,
@@ -417,6 +608,80 @@ def build_multi_graph(
             }
 
         return run_worker
+
+    def critic(state: MultiState) -> dict:
+        issues = _check_results(state)
+        passes = state["critique_passes"] + 1
+        updates = {"issues": issues, "critique_passes": passes}
+        query = state.get("ae_query")
+        if query is None:
+            return updates
+
+        batches = list(_evidence_batches(state))
+        comparison = assess(
+            query,
+            (record for batch in batches for record in batch.records),
+            trial_table_coverage=(
+                table for batch in batches for table in batch.trial_table_coverage
+            ),
+        )
+        updates["ae_comparison"] = comparison
+        if passes > MAX_CRITIC_RETURNS:
+            return updates
+
+        requested = state["ae_requested"]
+        pending = list(supplementary_requests(comparison, set(requested)))
+        if not pending:
+            return updates
+        issues.extend(
+            CriticIssue(
+                subtask_id=AE_SUPPLEMENT_ID,
+                kind=kind,
+                ids=[] if kind == "trial_table_truncated" else request.evidence_ids,
+                request=request,
+            )
+            for kind, request in pending
+        )
+        updates["ae_requested"] = [*requested, *(request.key for _, request in pending)]
+        if not any(task.id == AE_SUPPLEMENT_ID for task in state["tasks"]):
+            updates["tasks"] = [
+                *state["tasks"],
+                Subtask(
+                    id=AE_SUPPLEMENT_ID,
+                    kind="lit",
+                    goal=AE_SUPPLEMENT_GOAL,
+                    tools=supplement_tools,
+                ),
+            ]
+        return updates
+
+    async def review_ae(state: MultiState, config: RunnableConfig) -> dict:
+        query = state["ae_query"]
+        assert query is not None
+        results = state["evidence_results"]
+        if len(results) < 2:
+            return critic(state)
+
+        documents = merge_pubmed_chunks(
+            chunk for result in results for chunk in pubmed_chunks(result.messages)
+        )
+        seen = {
+            digest for batch in _evidence_batches(state) for digest in batch.documents
+        }
+        added = await extract_pubmed_documents(
+            documents, query, extraction_model, config, seen=seen
+        )
+        if len(added.documents) == len(seen):
+            return critic(state)
+
+        previous = state.get("ae_joined_extraction")
+        if previous is not None:
+            added.records = unique_evidence([*previous.records, *added.records])
+            added.discarded = [*previous.discarded, *added.discarded]
+        return {
+            "ae_joined_extraction": added,
+            **critic({**state, "ae_joined_extraction": added}),
+        }
 
     async def reporter(state: MultiState, config: RunnableConfig) -> dict:
         results = ordered_results(state)
@@ -432,18 +697,22 @@ def build_multi_graph(
                     for message in result.messages
                 ]
             reports.append(report)
-        system = "\n\n".join(
-            (
-                REPORTER_PROMPT,
-                data_block("worker_results", reports),
-                data_block(
-                    "critic_issues",
-                    [issue.model_dump(mode="json") for issue in state["issues"]],
-                ),
-            )
-        )
+        adverse_events = state.get("ae_query") is not None
+        prompt = [
+            reporter_system_prompt(adverse_events=adverse_events),
+            data_block("worker_results", reports),
+            data_block(
+                "critic_issues",
+                [issue.model_dump(mode="json") for issue in state["issues"]],
+            ),
+        ]
+        comparison = None
+        if adverse_events:
+            comparison = state["ae_comparison"]
+            assert comparison is not None
+            prompt.append(data_block("ae_comparison", comparison_data(comparison)))
         inputs = render_prompt(
-            system,
+            "\n\n".join(prompt),
             _history_for_workers(state),
             _question(state["messages"]),
             trim=settings.trim_tool_fields,
@@ -452,11 +721,22 @@ def build_multi_graph(
         verified = {
             identifier for result in results for identifier in result.observed_ids
         }
+        if comparison is not None:
+            verified.update(
+                record.trial_id
+                for record in comparison.records
+                if record.trial_id is not None
+            )
         for message in state["messages"]:
             if isinstance(message, HumanMessage):
                 verified.update(cited_ids(message.text))
         unverified = sorted(cited_ids(reply.text) - verified)
         sections = [reply.text]
+        if comparison is not None:
+            discarded = (
+                item for batch in _evidence_batches(state) for item in batch.discarded
+            )
+            sections.extend(render_ae_report(comparison, discarded))
         if state["issues"]:
             sections.append(
                 "仍未通过核查的子任务："
@@ -476,16 +756,20 @@ def build_multi_graph(
     graph.add_node(
         MOL_ANALYST, worker_node("mol", "molecule_results"), input_schema=WorkerInput
     )
-    graph.add_node(CRITIC, _check_results)
+    graph.add_node(CRITIC, critic)
+    graph.add_node(REVIEW_AE, review_ae)
     graph.add_node(REPORTER, reporter)
     graph.add_edge(START, PLANNER)
     graph.add_conditional_edges(
         PLANNER, _after_plan, [LIT_RESEARCHER, MOL_ANALYST, REPORTER]
     )
-    graph.add_edge(LIT_RESEARCHER, CRITIC)
-    graph.add_edge(MOL_ANALYST, CRITIC)
+    graph.add_conditional_edges(LIT_RESEARCHER, _after_worker, [CRITIC, REVIEW_AE])
+    graph.add_conditional_edges(MOL_ANALYST, _after_worker, [CRITIC, REVIEW_AE])
     graph.add_conditional_edges(
         CRITIC, _after_critic, [LIT_RESEARCHER, MOL_ANALYST, REPORTER]
+    )
+    graph.add_conditional_edges(
+        REVIEW_AE, _after_critic, [LIT_RESEARCHER, MOL_ANALYST, REPORTER]
     )
     graph.add_edge(REPORTER, END)
     return graph.compile(checkpointer=checkpointer, name=MULTI_GRAPH_NAME)

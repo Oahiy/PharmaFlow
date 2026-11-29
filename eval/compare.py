@@ -24,6 +24,7 @@ GRAPH_CONFIG_FIELDS = {
     "node_models": "节点模型",
     "compression": "压缩配置",
     "node_system_prompt_sha256": "各节点系统提示词摘要",
+    "ae_node_system_prompt_sha256": "AE 轮次专用提示词摘要",
     "worker_tool_schema_sha256": "各 worker 工具定义摘要",
 }
 

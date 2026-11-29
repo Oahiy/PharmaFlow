@@ -1,0 +1,22 @@
+# PMID:36546651 RESULTS, pooled phase I/II safety cohort.
+# The dose is stated for phase II only. The abstract does not specify PDAC histology.
+# The reported grade 3 rate alone does not establish the grade >=3 rate.
+- drug: sotorasib
+  combination_with: []
+  source_type: pubmed
+  source_id: "PMID:36546651"
+  trial_id: NCT03600883
+  trial_name: CodeBreaK 100
+  phase: PHASE1_PHASE2
+  indication: null
+  arm: sotorasib
+  dose: null
+  sample_size: 38
+  term: null
+  severity: any_grade
+  attribution: treatment_related
+  affected: 16
+  percent: 42
+  quote: >-
+    All 38 patients received sotorasib in the trial. …
+    Treatment-related adverse events of any grade were reported in 16 patients (42%); 6 patients (16%) had grade 3 adverse events.

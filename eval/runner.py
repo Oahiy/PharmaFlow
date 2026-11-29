@@ -4,6 +4,7 @@ import os
 import traceback
 from contextlib import aclosing
 from dataclasses import replace
+from http import HTTPStatus
 from pathlib import Path
 from time import perf_counter_ns
 from urllib.parse import parse_qsl, quote, quote_plus, unquote, urlsplit
@@ -20,6 +21,7 @@ from langgraph.graph.state import CompiledStateGraph
 from mcp.shared.exceptions import McpError
 from openai import (
     APIConnectionError,
+    APIStatusError,
     AuthenticationError,
     InternalServerError,
     PermissionDeniedError,
@@ -53,7 +55,7 @@ from .storage import finish_run, read_summary, save_result, setup_schema, start_
 from .usage import AgentUsage
 
 MAX_STEPS = 10
-MODEL_SERVICE_ERRORS = (
+_MODEL_SERVICE_ERRORS = (
     APIConnectionError,
     AuthenticationError,
     InternalServerError,
@@ -69,7 +71,6 @@ _INFRASTRUCTURE_ERRORS = (
     DockerException,
     DockerConnectionError,
     ReadTimeout,
-    *MODEL_SERVICE_ERRORS,
 )
 _CREDENTIAL_QUERY_FIELDS = frozenset(
     {
@@ -89,10 +90,17 @@ _CREDENTIAL_QUERY_FIELDS = frozenset(
 )
 
 
+def model_service_error(exc: BaseException) -> bool:
+    return isinstance(exc, _MODEL_SERVICE_ERRORS) or (
+        isinstance(exc, APIStatusError)
+        and exc.status_code == HTTPStatus.PAYMENT_REQUIRED
+    )
+
+
 def infrastructure_error(exc: BaseException) -> bool:
     if isinstance(exc, BaseExceptionGroup):
         return any(infrastructure_error(error) for error in exc.exceptions)
-    return isinstance(exc, _INFRASTRUCTURE_ERRORS)
+    return isinstance(exc, _INFRASTRUCTURE_ERRORS) or model_service_error(exc)
 
 
 def describe_exception(exc: Exception) -> ExceptionDetail:
@@ -297,6 +305,7 @@ async def run_suite(
     tag: str,
     model: BaseChatModel,
     summary_model: BaseChatModel | None = None,
+    extraction_model: BaseChatModel | None = None,
     judge: Judge,
     callback_factory: CallbackFactory,
     case_directory: Path = CASE_DIRECTORY,
@@ -342,6 +351,7 @@ async def run_suite(
                 checkpointer,
                 settings=settings.graph,
                 summary_model=summary_model,
+                extraction_model=extraction_model,
             )
             async with pool.connection() as conn:
                 await start_run(
@@ -384,7 +394,9 @@ async def run_suite(
                         usage=usage,
                         tools_by_name=tools_by_name,
                     )
-                except MODEL_SERVICE_ERRORS as exc:
+                except (APIConnectionError, APIStatusError) as exc:
+                    if not model_service_error(exc):
+                        raise
                     # Close the MCP task groups before propagating the provider error.
                     model_error = exc
                     break

@@ -25,3 +25,8 @@ def create_llm(settings: LLMSettings) -> ChatOpenAI:
 def create_summary_llm(settings: AgentSettings) -> ChatOpenAI | None:
     summary = settings.summary_llm
     return None if summary is None else create_llm(summary)
+
+
+def create_extraction_llm(settings: AgentSettings) -> ChatOpenAI | None:
+    extraction = settings.extraction_llm
+    return None if extraction is None else create_llm(extraction)

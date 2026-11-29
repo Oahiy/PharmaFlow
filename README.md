@@ -39,10 +39,10 @@ uv run streamlit run ui/app.py
 
 ## 演示文献和分子并行分析
 
-CLI、API 和评测默认使用 `AGENT_GRAPH_MODE=single`。启动 API 时设为 `multi`，在 Streamlit 新建会话。已有的 Postgres、Qdrant 证据索引和 Langfuse 配置继续使用。
+CLI、API 和评测默认使用 `AGENT_GRAPH_MODE=single`。启动多智能体 API 时设为 `multi` 并填写 `LLM_CHEAP_MODEL`，然后在 Streamlit 新建会话。已有的 Postgres、Qdrant 证据索引和 Langfuse 配置继续使用。
 
 ```sh
-AGENT_GRAPH_MODE=multi uv run --offline --locked --no-sync --no-env-file uvicorn api.main:app
+LLM_CHEAP_MODEL=deepseek-flash AGENT_GRAPH_MODE=multi uv run --offline --locked --no-sync --no-env-file uvicorn api.main:app
 uv run --offline --locked --no-sync --no-env-file streamlit run ui/app.py
 ```
 

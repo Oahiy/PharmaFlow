@@ -20,7 +20,7 @@ async def chat(settings: AgentSettings, thread_id: str, max_steps: int) -> None:
         resume_config,
         turn_recursion_limit,
     )
-    from .llm import create_llm, create_summary_llm
+    from .llm import create_extraction_llm, create_llm, create_summary_llm
     from .mcp_client import lit_env_from_process, open_mcp_tools
     from .persistence import open_connection_pool, setup_checkpointer
     from .state import TurnInput
@@ -44,6 +44,7 @@ async def chat(settings: AgentSettings, thread_id: str, max_steps: int) -> None:
                 checkpointer,
                 settings=settings.graph,
                 summary_model=create_summary_llm(settings),
+                extraction_model=create_extraction_llm(settings),
             )
             config: RunnableConfig = {
                 **thread_config,

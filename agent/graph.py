@@ -239,6 +239,7 @@ def build_graph(
     *,
     settings: GraphSettings = DEFAULT_GRAPH_SETTINGS,
     summary_model: BaseChatModel | None = None,
+    extraction_model: BaseChatModel | None = None,
 ) -> CompiledStateGraph:
     if settings.summarize_history:
         assert summary_model is not None
@@ -247,7 +248,9 @@ def build_graph(
     if settings.mode == "multi":
         from .multi import build_multi_graph
 
-        return build_multi_graph(model, tools, checkpointer, settings, summary_model)
+        return build_multi_graph(
+            model, tools, checkpointer, settings, summary_model, extraction_model
+        )
 
     model_with_tools = model.bind_tools(tools)
     tool_node = ToolNode(tools)

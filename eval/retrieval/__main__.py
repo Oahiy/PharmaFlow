@@ -12,11 +12,11 @@ from agent.config import DatabaseSettings, git_commit, load_environment
 from agent.persistence import open_connection_pool
 from eval.report import print_table
 from eval.storage import setup_schema
+from mcp_servers.lit.vocabulary import ALIAS_GROUPS
 from rag.chunks import parse_chunks
 from rag.config import CHUNKS_PATH, RagSettings
 from rag.embedding import MODEL_NAMES
 from rag.retrieval import (
-    ALIAS_GROUPS,
     METHODS,
     PREFETCH_LIMIT,
     RESULT_LIMIT,

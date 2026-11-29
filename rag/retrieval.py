@@ -1,6 +1,5 @@
 """Search the Qdrant corpus using dense, hybrid, or reranked retrieval."""
 
-import re
 from contextlib import ExitStack, closing
 from dataclasses import dataclass
 from typing import Literal
@@ -8,6 +7,8 @@ from typing import Literal
 from fastembed import SparseTextEmbedding, TextEmbedding
 from fastembed.rerank.cross_encoder import TextCrossEncoder
 from qdrant_client import QdrantClient, models
+
+from mcp_servers.lit import vocabulary
 
 from .chunks import Chunk
 from .config import RagSettings
@@ -26,25 +27,11 @@ METHODS: tuple[RetrievalMethod, ...] = ("dense", "hybrid", "hybrid_rerank")
 PREFETCH_LIMIT = 30
 RRF_LIMIT = 30
 RESULT_LIMIT = 8
-ALIAS_GROUPS = (
-    ("sotorasib", "AMG 510", "LUMAKRAS"),
-    ("adagrasib", "MRTX849", "KRAZATI"),
-)
-
-
-def _alias_pattern(name: str) -> re.Pattern[str]:
-    parts = re.findall(r"[a-zA-Z]+|[0-9]+", name)
-    return re.compile(r"\b" + r"[\s‐‑-]*".join(parts) + r"\b", re.IGNORECASE)
-
-
-_ALIAS_PATTERNS = tuple(
-    tuple((name, _alias_pattern(name)) for name in group) for group in ALIAS_GROUPS
-)
 
 
 def expand_aliases(query: str) -> str:
     additions = []
-    for group in _ALIAS_PATTERNS:
+    for group in vocabulary.ALIAS_PATTERNS:
         missing = [name for name, pattern in group if pattern.search(query) is None]
         if len(missing) < len(group):
             additions.extend(missing)

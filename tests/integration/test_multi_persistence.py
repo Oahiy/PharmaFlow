@@ -39,6 +39,7 @@ async def test_pending_multi_turn_and_typed_results_survive_new_postgres_pool(
             await setup_checkpointer(pool),
             settings=GraphSettings(mode="multi", summarize_history=True),
             summary_model=summary_model,
+            extraction_model=model,
         )
 
     assert _msgpack.STRICT_MSGPACK_ENABLED

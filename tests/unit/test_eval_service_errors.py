@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 import httpx
 import pytest
 from openai import (
+    APIStatusError,
     APITimeoutError,
     AuthenticationError,
     BadRequestError,
@@ -21,6 +22,7 @@ from eval.runner import infrastructure_error, redact_text, secret_values
     ("kind", "status", "infrastructure"),
     [
         (AuthenticationError, 401, True),
+        (APIStatusError, 402, True),
         (PermissionDeniedError, 403, True),
         (InternalServerError, 503, True),
         (BadRequestError, 400, False),

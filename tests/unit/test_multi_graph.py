@@ -124,6 +124,7 @@ async def test_parallel_workers_share_results_and_reset_next_turn(
         [search_evidence, compute_properties, other],
         InMemorySaver(),
         settings=GraphSettings(mode="multi"),
+        extraction_model=model,
     )
     config = config_for(graph)
     output = await graph.ainvoke(turn("并行核查文献和计算 TPSA。"), config)
@@ -176,7 +177,11 @@ async def test_critic_retries_only_affected_worker_and_reports_final_issues(
         }
     )
     graph = build_graph(
-        model, [], InMemorySaver(), settings=GraphSettings(mode="multi")
+        model,
+        [],
+        InMemorySaver(),
+        settings=GraphSettings(mode="multi"),
+        extraction_model=model,
     )
     assert turn_recursion_limit(graph, 1) == 9
     output = await graph.ainvoke(turn("问题", steps=1), config_for(graph, 1))
@@ -259,7 +264,11 @@ async def test_planner_validates_once_and_reports_raw_reply(
 
     model = task8_model(replies={"Planner": [plan_reply(*tasks)]})
     graph = build_graph(
-        model, [search_trials], InMemorySaver(), settings=GraphSettings(mode="multi")
+        model,
+        [search_trials],
+        InMemorySaver(),
+        settings=GraphSettings(mode="multi"),
+        extraction_model=model,
     )
     with pytest.raises(ValueError, match=problem) as raised:
         await graph.ainvoke(turn("规划"), config_for(graph))
@@ -280,7 +289,11 @@ async def test_worker_rejects_missing_or_duplicate_tool_call_ids(
         }
     )
     graph = build_graph(
-        model, [], InMemorySaver(), settings=GraphSettings(mode="multi")
+        model,
+        [],
+        InMemorySaver(),
+        settings=GraphSettings(mode="multi"),
+        extraction_model=model,
     )
     with pytest.raises(ValueError, match="工具调用 ID 缺失或重复"):
         await graph.ainvoke(turn("问题"), config_for(graph))
@@ -298,7 +311,11 @@ async def test_worker_limit_closes_batch_before_redispatch(task8_model, plan_rep
         }
     )
     graph = build_graph(
-        model, [], InMemorySaver(), settings=GraphSettings(mode="multi")
+        model,
+        [],
+        InMemorySaver(),
+        settings=GraphSettings(mode="multi"),
+        extraction_model=model,
     )
     result = await graph.ainvoke(turn("问题", steps=1), config_for(graph, 1))
     messages, _ = model.received["LitResearcher"][1]
@@ -350,6 +367,7 @@ async def test_sandbox_repairs_do_not_reset_on_critic_redispatch(
         [create_run_python_tool(execute)],
         InMemorySaver(),
         settings=GraphSettings(mode="multi"),
+        extraction_model=model,
     )
     result = await graph.ainvoke(turn("运行 Python"), config_for(graph))
     assert executions == ids
@@ -391,7 +409,11 @@ async def test_worker_can_run_more_supersteps_than_parent_and_resume_with_origin
         }
     )
     graph = build_graph(
-        model, [search_trials], InMemorySaver(), settings=GraphSettings(mode="multi")
+        model,
+        [search_trials],
+        InMemorySaver(),
+        settings=GraphSettings(mode="multi"),
+        extraction_model=model,
     )
     config = config_for(graph)
     updates = graph.astream(

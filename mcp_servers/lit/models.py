@@ -64,7 +64,7 @@ class TrialAdverseEventsInput(BaseModel):
     term: str | None = Field(
         default=None,
         pattern=r"\S",
-        description="Case-insensitive substring of the source event term, for example Alanine aminotransferase increased.",
+        description="Event term substring, with case, common spelling variants and increased/decreased ordering normalized.",
     )
 
 
@@ -156,6 +156,7 @@ class TrialEventGroup(BaseModel):
     nct_id: NctId
     group_id: str
     title: str
+    dose: str | None
     deaths_num_affected: NonNegativeInt | None
     deaths_num_at_risk: NonNegativeInt | None
     serious_num_affected: NonNegativeInt | None

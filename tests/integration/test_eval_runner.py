@@ -8,7 +8,7 @@ import pytest
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.messages import AIMessage
 from langchain_core.utils.function_calling import convert_to_openai_tool
-from openai import APIConnectionError, RateLimitError
+from openai import APIConnectionError, APIStatusError, RateLimitError
 
 from agent.config import AgentSettings, LLMSettings
 from agent.persistence import open_connection_pool
@@ -214,9 +214,16 @@ async def test_runner_records_two_cases_and_isolates_checkpoints(
             assert e03["judge_score"] == 3
 
 
-@pytest.mark.parametrize("stage", ["agent", "judge"])
+@pytest.mark.parametrize(
+    ("stage", "expected_error", "status"),
+    [
+        ("agent", RateLimitError, 429),
+        ("agent", APIStatusError, 402),
+        ("judge", APIConnectionError, None),
+    ],
+)
 async def test_model_service_error_leaves_partial_run(
-    database_url, tmp_path, capsys, fake_chat_model, stage
+    database_url, tmp_path, capsys, fake_chat_model, stage, expected_error, status
 ):
     for case_id in ("E02", "E03"):
         shutil.copyfile(
@@ -228,9 +235,10 @@ async def test_model_service_error_leaves_partial_run(
     class FailingModel(fake_chat_model):
         def _generate(self, messages, stop=None, run_manager=None, **kwargs):
             if stage == "agent" and messages[-1].text == empty_results.question:
-                raise RateLimitError(
-                    "服务达到调用限额",
-                    response=httpx.Response(429, request=request),
+                assert status is not None
+                raise expected_error(
+                    "模型服务拒绝调用",
+                    response=httpx.Response(status, request=request),
                     body=None,
                 )
             return super()._generate(messages, stop, run_manager, **kwargs)
@@ -254,7 +262,6 @@ async def test_model_service_error_leaves_partial_run(
             reply("本次 PubMed 和 openFDA 都没有找到匹配结果。", 25),
         ]
     )
-    expected_error = RateLimitError if stage == "agent" else APIConnectionError
     with pytest.raises(expected_error):
         await run_suite(
             settings,

@@ -22,6 +22,7 @@ from .models import (
     TrialSummary,
 )
 from .requests import trial_adverse_events_url, trial_search_url
+from .vocabulary import normalize_dose, normalize_spelling, term_key
 
 EVENT_LIMIT = 50
 SUMMARY_FIELD_LIMIT = 20
@@ -91,6 +92,7 @@ class _TrialSearchResponse(_TrialRecord):
 class EventGroup(_TrialRecord):
     group_id: str = Field(validation_alias="id")
     title: str
+    description: str | None = None
     deaths_num_affected: NonNegativeInt | None = None
     deaths_num_at_risk: NonNegativeInt | None = None
     serious_num_affected: NonNegativeInt | None = None
@@ -218,8 +220,14 @@ def _event_table(
 
     matched = events
     if term is not None:
-        needle = term.casefold()
-        matched = [event for event in events if needle in event.term.casefold()]
+        needle = normalize_spelling(term)
+        normalized = term_key(term)
+        matched = [
+            event
+            for event in events
+            if needle in normalize_spelling(event.term)
+            or (normalized and normalized in term_key(event.term))
+        ]
 
     rows = [_event_row(nct_id, event) for event in matched[:EVENT_LIMIT]]
     return TrialEventList(
@@ -252,7 +260,13 @@ def parse_trial_adverse_events(
         groups = None
         if module.event_groups is not None:
             rows = [
-                TrialEventGroup(nct_id=nct_id, **row.model_dump())
+                TrialEventGroup(
+                    nct_id=nct_id,
+                    dose=None
+                    if row.description is None
+                    else normalize_dose(row.description),
+                    **row.model_dump(exclude={"description"}),
+                )
                 for row in module.event_groups
             ]
             groups = ResultList[TrialEventGroup].from_rows(rows, total_count=len(rows))

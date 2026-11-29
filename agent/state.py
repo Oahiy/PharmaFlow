@@ -14,11 +14,21 @@ from pydantic import (
     model_validator,
 )
 
+from .evidence.models import (
+    AEComparison,
+    AEIssueKind,
+    AEQuery,
+    AERetrievalRequest,
+    EvidenceBatch,
+    TrialTableCoverage,
+)
+
 type ChatMessage = Annotated[
     HumanMessage | AIMessage | ToolMessage, Field(discriminator="type")
 ]
 type TaskKind = Literal["lit", "mol"]
 NonBlank = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+AE_SUPPLEMENT_ID = "ae-supplement"
 
 
 class HistorySummary(BaseModel):
@@ -52,14 +62,29 @@ class Plan(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     tasks: list[Subtask]
+    ae_query: AEQuery | None = Field(
+        default=None,
+        description=(
+            "Required for assessing adverse-event rates of one or more drugs named "
+            "by the user, including registry-only checks with known NCT IDs. "
+            "Omit for reporting requested group counts, source-table lookup, or "
+            "tool chains that must discover the drug first."
+        ),
+    )
 
     @model_validator(mode="after")
     def check_tasks(self, info: ValidationInfo) -> Self:
         task_ids = [task.id for task in self.tasks]
         if len(task_ids) != len(set(task_ids)):
             raise ValueError(f"子任务 ID 重复：{task_ids!r}")
+        if AE_SUPPLEMENT_ID in task_ids:
+            raise ValueError(f"子任务 ID {AE_SUPPLEMENT_ID} 为系统保留。")
         if sum(task.kind == "mol" for task in self.tasks) > 1:
             raise ValueError("最多允许一个 mol 子任务。")
+        if self.ae_query is not None and not any(
+            task.kind == "lit" for task in self.tasks
+        ):
+            raise ValueError("ae_query 需要至少一个 lit 子任务。")
         assert info.context is not None
         names: dict[TaskKind, set[str]] = info.context["tool_names"]
         for task in self.tasks:
@@ -73,8 +98,22 @@ class Plan(BaseModel):
 
 class CriticIssue(BaseModel):
     subtask_id: str
-    kind: Literal["missing_result", "unverified_ids"]
+    kind: Literal["missing_result", "unverified_ids"] | AEIssueKind
     ids: list[str]
+    request: AERetrievalRequest | TrialTableCoverage | None = None
+
+    @model_validator(mode="after")
+    def check_request(self) -> Self:
+        ae_issue = self.kind not in {"missing_result", "unverified_ids"}
+        if ae_issue != (self.request is not None):
+            raise ValueError(
+                f"CriticIssue {self.kind} 的 request 必须{'有值' if ae_issue else '为 None'}。"
+            )
+        if (self.kind == "trial_table_truncated") != isinstance(
+            self.request, TrialTableCoverage
+        ):
+            raise ValueError(f"CriticIssue {self.kind} 的 request 类型不匹配。")
+        return self
 
 
 class WorkerResult(BaseModel):
@@ -84,6 +123,7 @@ class WorkerResult(BaseModel):
     observed_ids: list[str]
     messages: list[ChatMessage]
     summary: HistorySummary | None
+    extraction: EvidenceBatch | None = None
 
 
 class DialogueHistory(TypedDict):
@@ -100,6 +140,9 @@ class WorkerInput(TypedDict):
     worker_summary: HistorySummary | None
     worker_steps: int
     worker_max_steps: int
+    # Pending sends from before AE extraction have neither field.
+    ae_query: NotRequired[AEQuery | None]
+    extraction: NotRequired[EvidenceBatch | None]
 
 
 class WorkerState(WorkerInput):
@@ -126,6 +169,10 @@ class MultiState(TypedDict):
     critique_passes: int
     issues: list[CriticIssue]
     reporter_unverified_ids: list[str]
+    ae_query: NotRequired[AEQuery | None]
+    ae_comparison: AEComparison | None
+    ae_requested: list[str]
+    ae_joined_extraction: NotRequired[EvidenceBatch | None]
 
 
 def results_by_task(state: MultiState) -> dict[str, WorkerResult]:

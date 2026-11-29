@@ -46,7 +46,7 @@ uv run python -m eval.run --tag v2 &&
   uv run python -m eval.run --tag v2
 ```
 
-运行器逐条提交结果，并在所有计划用例均已入库后填写 `finished_at`。Agent 或 judge 的模型服务出现鉴权失败、权限错误、限流、连接失败、超时或 5xx 时，客户端抛错后运行中止。中断后用 `--summary` 查看已入库结果，运行状态显示未完成。将变量 `RUN_ID` 设为目标运行的 UUID 后执行。
+运行器逐条提交结果，并在所有计划用例均已入库后填写 `finished_at`。Agent 或 judge 的模型服务出现鉴权失败、余额不足（HTTP 402）、权限错误、限流、连接失败、超时或 5xx 时，客户端抛错后运行中止。中断后用 `--summary` 查看已入库结果，运行状态显示未完成。将变量 `RUN_ID` 设为目标运行的 UUID 后执行。
 
 ```sh
 uv run python -m eval.run --summary "$RUN_ID"
@@ -506,7 +506,7 @@ Planner 每轮至多生成一次共享的历史摘要。各 worker 与 Reporter 
 
 原始用户文本即使早于摘要的位置也照样送入模型。摘要末尾由代码附上 PMID、NCT、说明书、片段和数据集 ID，包括 `candidates` 和 `upload_` 开头的 ID。多图跨轮传递对话历史，历史答复中已经给出的 `export_properties` 派生 ID 可以复用。只出现在工具结果里的 ID 随当轮分支记录归档。
 
-开启摘要时填写 `LLM_CHEAP_MODEL`，沿用主模型的端点和密钥。两个模型都通过同一个客户端配置创建，DeepSeek 关闭 thinking。下例使用 `.env.example` 中的模型名，若配置了其他便宜模型，将命令中的值改为实际模型。
+多智能体模式或开启摘要时填写 `LLM_CHEAP_MODEL`，沿用主模型的端点和密钥。两个模型都通过同一个客户端配置创建，DeepSeek 关闭 thinking。下例使用 `.env.example` 中的模型名，若配置了其他便宜模型，将命令中的值改为实际模型。
 
 ```sh
 LLM_MODEL=deepseek-flash uv run --offline --locked --no-sync --no-env-file python -m scripts.check_model
@@ -550,6 +550,7 @@ uv run --offline --locked --no-sync --no-env-file python -m eval.compare \
 
 ```sh
 git rev-parse HEAD
+export LLM_CHEAP_MODEL=deepseek-flash
 AGENT_GRAPH_MODE=multi uv run --offline --locked --no-sync --no-env-file python -m eval.run --tag task8-multi-1 &&
   AGENT_GRAPH_MODE=multi uv run --offline --locked --no-sync --no-env-file python -m eval.run --tag task8-multi-2
 ```
@@ -624,6 +625,83 @@ Planner 按请求分配专用工具。如果后一步的参数来自上一步结
 单图第 2 轮的 S04 首次调用 `search_trials` 时将参数放在顶层，缺少必填的 `request` 对象。第二次调用正确封装后成功，评测记录为 `invalid_args`，Langfuse trace 为 `23ca14226dc0ad942edff07466abe9f1`。
 
 两轮多图的检查点均显示，E01 和 E03 使用专用工具，M02 和 M03 在同一分支完成有依赖的两次调用，S02 只调用一次 `filter_druglike`。24 条多图结果的 `critique_passes` 均为 1。
+
+## Task 9 不良事件抽取与冲突核查
+
+冲突样例共六组。两组真冲突将真实记录与标明为合成的记录配对，两组口径差异和两组证据缺失均使用本地真实记录。测试逐组打印分类，并将真实试验与说明书记录和 lit-mcp 回放结果对照。 [冲突样例](../eval/conflicts/samples.yaml) · [抽取标注](../eval/conflicts/extraction.yaml)
+
+直接比较要求两条记录能定位到同一试验，同时对齐人群、剂量、严重程度和归因等口径。跨试验发生率只作并列参考，即使其他口径相同也列为试验不同。内置登记表覆盖 CodeBreaK 100、200、300 和 KRYSTAL-1、12，用于核实试验关联和补充分期等元数据。其余记录仍可携带原文明确给出的 NCT 号，缺失的登记元数据会限制可比性判断。
+
+```sh
+uv run pytest -qs tests/unit/test_conflict_samples.py
+```
+
+抽取检查、多智能体 CLI 和多智能体评测都要求设置 `LLM_CHEAP_MODEL`。下面的命令使用 `.env.example` 中的模型名，沿用已配置的模型端点和密钥。
+
+抽取检查从本地语料按 PMID 合并片段。默认检查两篇三期论文和用于单臂回归的 PMID:35658005。脚本逐字段输出与标注之间的差异，同时列出缺失、多出及丢弃的记录。发现差异时退出码为 1。引句、分级与归因按可核实的原文核对，无法把口径对应到发生率的抽取会标为 `scope_not_verified`。
+
+```sh
+LLM_CHEAP_MODEL=deepseek-flash uv run python scripts/check_ae_extraction.py
+```
+
+用 `--holdout` 单独核对 PMID:36546651 的留出标注。选择摘要前先冻结抽取提示词和校验规则，运行后如实记录与标注的差异。检查覆盖数值、口径和试验元数据，引句由抽取校验核实。标注中的分期是登记研究的分期，摘要可以只报告其中一个队列。[留出标注](../eval/conflicts/pubmed_holdout.yaml)
+
+```sh
+LLM_CHEAP_MODEL=deepseek-flash uv run python scripts/check_ae_extraction.py --holdout
+```
+
+Postgres 和 Qdrant 启动后，可在 CLI 演示两药的三期不良事件核查。回放环境中用 `search_evidence` 从本地证据库检索 PubMed 摘要，已给定 NCT 号时用 `get_trial_adverse_events` 读取对应的登记结果。
+
+```sh
+LLM_CHEAP_MODEL=deepseek-flash AGENT_GRAPH_MODE=multi uv run python -m agent.cli
+```
+
+指定事件的登记表被截断时，Critic 按试验、术语和事件类别发起定向补检。报告保留已核实的记录，未补齐的类别单列为“登记表截断，覆盖待核实”。回放模式的自动补检使用本地证据库、已知试验号和说明书录制结果。对于登记表明确关联的原始论文，只有结果段时可按 PMID 补试验上下文。剂量仍由论文原文核实。
+
+同一轮中重复检索 PubMed 时，片段按 PMID 和引用 ID 去重并按原文顺序合并。同一分支追加片段或多个分支分别取回方法与结果时，只有文本发生变化的摘要会重新抽取。补检沿用当前轮检查点中的工具结果，合并完成后再运行确定性的可比性核查。
+
+用同一套用例和回放跑多智能体回归，和 Task 8 的多图运行比对。重点核对普通查表用例的节点轨迹，以及工具选择与参数结果。正式评测会记录 AEExtractor 的模型配置及摘要，并单独记录 LitResearcher 和 Reporter 的 AE 轮次提示词摘要。
+
+```sh
+LLM_CHEAP_MODEL=deepseek-flash AGENT_GRAPH_MODE=multi uv run python -m eval.run --tag task9-multi
+```
+
+### 本地验收记录
+
+2026 年 11 月 28 日，抽取检查的三个场景分别有 2、1、1 条记录与标注一致。CLI 汇总轮次核对到 PMID:36764316 的 56/169 和 PMID:40783289 的 140/298。腹泻轮次保留了 sotorasib 的 20/169，补检一轮后仅报告 adagrasib 的同口径数据缺口。
+
+正式回归 `93033808-c51f-4003-a4b2-e8bbda99166a` 的 12 条用例全部通过，回放未命中和缺 token 均为 0。逐条检查点的 `ae_query` 均为 `None`。与 Task 8 多图基线 `0794d7bb-26d4-48dd-b6ff-d8007aa0dc45` 对比，12 条用例的通过状态一致。平均输入 token 从 5,088.6 增至 6,415.4。
+
+上面的数值来自真实 DeepSeek 和 lit-mcp 回放。回放模式为 AE 检索额外提供本地语料指引。这 12 条用于普通场景回归，冲突类用例随 Task 12 加入正式评测。两轮的提示词均有变更，现有 token 差值包含普通用例格式提示和 AE 指引的共同影响。分析各项成本时应固定其余提示词和工具配置后对照运行。
+
+### 优化后的验收记录
+
+开发样例经真实模型重新核查，四个场景的 6 条记录均与标注一致。此前另测的 PMID:32955176，两条发生率、样本量和口径与标注一致。组名被写成泛称 `Patients`，结论还多出一条缺分母的 11.6% 记录，检查退出码为 1。单臂提示和分级子句规则都早于这篇的首次模型检查。单臂提示来自 PMID:35658005 的调试，分级子句规则参考了 PMID:32955176 的原句，因此后者归入开发回归。
+
+真实 CLI 用两个已知 NCT 核查严重全因 Pneumonitis 和 Pneumonia，结构化报告列出了两药的 4 条精确术语记录。回放测试另覆盖 Critic 需要发起补检、部分命中及补检未完成的情况。用 11 条腹泻记录生成报告时，18 对口径不同的记录中展开 6 对，其余 12 对合并提示。
+
+回归 `1548e161-00e3-4c8d-9bea-b08d52bc2a58` 完整入库，12 条均走普通路径，回放未命中为 0。11 条通过，S06 的章节存在性回答“是（有此章节）”未命中现有格式规则。与上一轮 Task 9 回归相比，平均输入 token 从 6,415.4 降至 5,636.6（约 12.1%）。提示词和工具定义摘要均有变化。
+
+明确区分点名药物的发生率核查与逐组报表后，回归 `709cccd3-e96c-41bd-b35a-1482163e9661` 的 12 条普通用例全部通过，12 个检查点均未进入 AE 核查，回放未命中和缺 token 均为 0。与 `93033808-c51f-4003-a4b2-e8bbda99166a` 使用相同用例和录制，平均输入 token 从 6,415.4 降至 5,734.6（约 10.6%），平均耗时从 9.12 秒增至 16.96 秒。两次的提示词和工具定义有差异，耗时为各次实际观测。
+
+Langfuse 核对了四轮的 48 条 trace。单位为每例平均秒数，各角色只汇总模型调用的 `GENERATION` 时长。
+
+| 回归 | 总耗时 | Planner | Worker | Reporter | 工具 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `93033808` | 9.124 | 1.840 | 5.173 | 2.349 | 0.044 |
+| `1548e161` | 10.087 | 2.151 | 5.720 | 2.367 | 0.064 |
+| `709cccd3` | 16.963 | 3.896 | 9.257 | 4.037 | 0.043 |
+| `072b673e` | 8.946 | 1.829 | 4.918 | 2.407 | 0.045 |
+
+三个角色每轮分别调用 12、27、12 次，工具调用均为 15 次。`709cccd3` 比基线每例多约 7.84 秒，模型调用合计多约 7.83 秒，其中 Worker 贡献约 4.08 秒。以 S01 为例，两个 Worker 调用合计从 2.32 秒升至 19.89 秒，分子工具为 0.017 秒和 0.018 秒。
+
+独立复跑 `072b673e-334a-46d6-86ce-4a784c64832a` 的 12 条普通用例全部通过，回放未命中和缺 token 均为 0。该轮与 `709cccd3` 的用例、录制、模型、提示词和工具摘要一致，平均输入 token 为 5,734.9，平均耗时回到 8.95 秒。S01 Worker 合计回到 2.13 秒。这支持模型请求耗时短期波动的判断。服务端排队、网络与生成耗时的分量无法单独确认。
+
+### 拼写、口径与留出复核
+
+按医学词缀补充了两份三期试验登记表中发现的 26 种拼写变体。用美式 `Dyspnea` 做真实 CLI 回放，报告保留了源术语 `Dyspnoea`，KRYSTAL-12 的 adagrasib 严重全因记录为 6/298。口径校验支持全因、CTCAE 分级和 AE 缩写的常见写法，停药、减量和治疗中断比例会被排除。来源、组别、试验上下文、口径和报告百分比一致时，只有在分母能唯一对应到完整记录的情况下才合并缺分母的记录。PMID:32955176 的开发回归确认保留 15/129。
+
+冻结当前抽取提示词和校验代码后，才打开 PMID:36546651 的摘要进行标注。提示词和口径校验文件的 SHA-256 前缀分别为 `179cfc179084` 和 `a277b8bae7f0`。开发检查的 6 条记录与标注一致。留出检查预期取得任意级别治疗相关事件的 16/38（42%），实际保留 0 条。模型把原文的胰腺癌细化为未明示的 PDAC，并把恰好 3 级的 6/38（16%）标为 ≥3 级，两条均被 `scope_not_verified` 拦下，退出码为 1。保留首次结果用于衡量抽取召回。
 
 ## 打开 Langfuse trace
 

@@ -54,7 +54,13 @@ class Task8Model(BaseChatModel):
         role = next(
             (
                 role
-                for role in ("Planner", "LitResearcher", "MolAnalyst", "Reporter")
+                for role in (
+                    "Planner",
+                    "LitResearcher",
+                    "MolAnalyst",
+                    "Reporter",
+                    "AEExtractor",
+                )
                 if text.startswith(f"你是 PharmaFlow {role}")
             ),
             None,
@@ -93,14 +99,34 @@ def task8_model():
 
 @pytest.fixture
 def plan_reply():
-    def reply(*tasks):
+    def reply(*tasks, ae_query=None):
+        args = {"tasks": list(tasks)}
+        if ae_query is not None:
+            args["ae_query"] = ae_query
         return AIMessage(
             content="规划原始回复",
             tool_calls=[
                 {
                     "id": "plan",
                     "name": "Plan",
-                    "args": {"tasks": list(tasks)},
+                    "args": args,
+                }
+            ],
+        )
+
+    return reply
+
+
+@pytest.fixture
+def extraction_reply():
+    def reply(*records):
+        return AIMessage(
+            content="抽取原始回复",
+            tool_calls=[
+                {
+                    "id": "extract",
+                    "name": "AEExtraction",
+                    "args": {"records": list(records)},
                 }
             ],
         )
@@ -121,6 +147,162 @@ def mcp_tool():
         return decorate
 
     return for_server
+
+
+@pytest.fixture
+async def replayed_tool_message(evidence_chunks):
+    from contextlib import nullcontext
+    from unittest.mock import Mock
+
+    from fastmcp import Client
+    from langchain_core.messages import ToolMessage
+
+    from mcp_servers.lit.config import LitSettings
+    from mcp_servers.lit.http import open_http
+    from mcp_servers.lit.server import create_server
+    from rag.retrieval import RetrievalResult, Retriever, SearchHit
+
+    settings = LitSettings(mode="replay")
+    retriever = Mock(spec=Retriever)
+
+    def search(query):
+        return RetrievalResult(
+            query,
+            query,
+            [
+                SearchHit(chunk, 1.0)
+                for chunk in reversed(evidence_chunks)
+                if chunk.source_id in query.split()
+            ],
+        )
+
+    retriever.search.side_effect = search
+    server = create_server(
+        lambda: open_http(settings),
+        retriever_factory=lambda: nullcontext(retriever),
+    )
+    async with Client(server) as client:
+
+        async def call(name, **request):
+            result = await client.call_tool(name, {"request": request})
+            assert result.structured_content is not None
+            return ToolMessage(
+                name=name,
+                content=result.content[0].text,
+                tool_call_id=name,
+                artifact={"structured_content": result.structured_content},
+            )
+
+        yield call
+
+
+@pytest.fixture
+def ae_tools(mcp_tool, replayed_tool_message):
+    @mcp_tool("lit", response_format="content_and_artifact")
+    async def search_evidence(request: dict[str, str]):
+        """Return local PubMed chunks selected by the query's source IDs."""
+        message = await replayed_tool_message("search_evidence", **request)
+        return message.content, message.artifact
+
+    @mcp_tool("lit", response_format="content_and_artifact")
+    async def get_trial_adverse_events(request: dict[str, str]):
+        """Return the replayed ClinicalTrials.gov adverse-event results."""
+        message = await replayed_tool_message("get_trial_adverse_events", **request)
+        return message.content, message.artifact
+
+    @mcp_tool("lit", response_format="content_and_artifact")
+    async def get_label_section(request: dict[str, str | list[str]]):
+        """Return the replayed openFDA label sections."""
+        message = await replayed_tool_message("get_label_section", **request)
+        return message.content, message.artifact
+
+    return [search_evidence, get_trial_adverse_events, get_label_section]
+
+
+@pytest.fixture(scope="session")
+def evidence_chunks():
+    from rag.chunks import parse_chunks
+    from rag.config import CHUNKS_PATH
+
+    return parse_chunks(CHUNKS_PATH.read_bytes())
+
+
+@pytest.fixture
+def corpus_matches(evidence_chunks):
+    from mcp_servers.lit.models import EvidenceMatch, SearchEvidenceResult
+
+    def payload(*source_ids):
+        matches = [
+            EvidenceMatch(
+                **chunk.model_dump(exclude={"chunk_id"}),
+                citation_id=chunk.chunk_id,
+                rerank_score=1.0,
+            )
+            for chunk in reversed(evidence_chunks)
+            if chunk.source_id in source_ids
+        ]
+        return SearchEvidenceResult(
+            query="KRAS adverse events",
+            expanded_query="KRAS adverse events",
+            results=matches,
+        ).model_dump(mode="json")
+
+    return payload
+
+
+@pytest.fixture
+def pubmed_excerpt_tool(mcp_tool, corpus_matches):
+    @mcp_tool("lit", response_format="content_and_artifact")
+    async def search_evidence(request: dict[str, str]):
+        """Return exactly one PubMed passage selected by citation ID."""
+        citation = request["query"]
+        _, pmid, _ = citation.split(":")
+        result = corpus_matches(pmid)
+        result["results"] = [
+            item for item in result["results"] if item["citation_id"] == citation
+        ]
+        return "已找到片段", {"structured_content": result}
+
+    return search_evidence
+
+
+@pytest.fixture
+def annotated_pubmed_record():
+    from eval.conflicts.dataset import load_extraction
+
+    records = {
+        (record.source_id, record.term_key, record.severity): record
+        for record in load_extraction()
+        if record.source_type == "pubmed"
+    }
+
+    def find(pmid, term=None, severity="grade_3_or_higher"):
+        expected = records[f"PMID:{pmid}", term, severity]
+        extracted = expected.model_dump(
+            include={
+                "drug",
+                "arm",
+                "indication",
+                "combination_with",
+                "term",
+                "severity",
+                "attribution",
+                "affected",
+                "percent",
+            },
+        )
+        extracted.update(
+            trial=expected.trial_id,
+            dose={
+                "36764316": "960 mg once daily",
+                "40783289": "600 mg adagrasib (twice a day orally)",
+            }[pmid],
+            at_risk=expected.sample_size,
+            quotes=expected.quote.split(" … "),
+        )
+        return expected, extracted
+
+    return find
 
 
 @pytest.fixture

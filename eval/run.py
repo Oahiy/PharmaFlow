@@ -5,33 +5,38 @@ import asyncio
 from pathlib import Path
 from uuid import UUID
 
+from openai import APIConnectionError, APIStatusError
+
 from agent.config import AgentSettings, DatabaseSettings, load_environment
 
 
 async def evaluate(tag: str, *, case_directory: Path | None = None) -> None:
-    from agent.llm import create_llm, create_summary_llm
+    from agent.llm import create_extraction_llm, create_llm, create_summary_llm
     from agent.tracing import langfuse_callback, open_langfuse
 
     from .cases import CASE_DIRECTORY
     from .judge import build_judge
     from .report import print_summary
-    from .runner import MODEL_SERVICE_ERRORS, redact_text, run_suite, secret_values
+    from .runner import model_service_error, redact_text, run_suite, secret_values
 
+    settings = AgentSettings.from_env()
     async with open_langfuse(required=True):
-        settings = AgentSettings.from_env()
         try:
             _, summary = await run_suite(
                 settings,
                 tag=tag,
                 model=create_llm(settings.llm),
                 summary_model=create_summary_llm(settings),
+                extraction_model=create_extraction_llm(settings),
                 judge=build_judge(create_llm(settings.llm)),
                 callback_factory=langfuse_callback,
                 case_directory=CASE_DIRECTORY
                 if case_directory is None
                 else case_directory,
             )
-        except MODEL_SERVICE_ERRORS as exc:
+        except (APIConnectionError, APIStatusError) as exc:
+            if not model_service_error(exc):
+                raise
             detail = redact_text(str(exc), secret_values(settings))
             raise SystemExit(
                 f"模型服务不可用，评测中止。{type(exc).__name__} {detail}"

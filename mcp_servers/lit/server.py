@@ -117,13 +117,14 @@ async def get_trial_adverse_events(
 
     Args:
         request: NCT ID and optionally only the serious or other category.
-            Use term for a case-insensitive substring of the ClinicalTrials.gov
-            event term, such as "Alanine aminotransferase increased". Matching
-            uses the source wording and runs before the 50-row limit per category.
+            Filter by term before the 50-row limit per category. Matching
+            normalizes case, common spelling variants and increased/decreased
+            ordering. Results preserve the original source terms.
 
     Returns:
         Report availability, reporting threshold and time frame, study arms and
-        their denominators, and event tables with source, matched, and returned
+        their denominators and normalized dose (null if amount or frequency
+        was not specified), and event tables with source, matched, and returned
         row counts. The result echoes the term. A match count of zero means the
         source terms did not match the filter.
     """

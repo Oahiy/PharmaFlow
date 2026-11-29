@@ -1,0 +1,244 @@
+# Source counts and quotes transcribed from data/lit_recordings and data/corpus.
+- &codebreak_trial
+  drug: sotorasib
+  combination_with: []
+  source_type: trial
+  source_id: NCT04303780
+  trial_id: NCT04303780
+  trial_name: CodeBreaK 200
+  phase: PHASE3
+  indication: NSCLC
+  arm: AMG 510
+  dose: 960 mg QD
+  sample_size: 169
+  term: null
+  severity: serious
+  attribution: all_cause
+  affected: 91
+  percent: null
+  quote: "Serious | AMG 510: 91/169"
+- <<: *codebreak_trial
+  term: Diarrhoea
+  affected: 5
+  quote: "Serious | Diarrhoea | AMG 510: 5/169"
+- <<: *codebreak_trial
+  term: Diarrhoea
+  severity: non_serious
+  affected: 70
+  quote: "Other | Diarrhoea | AMG 510: 70/169"
+- &krystal_trial
+  drug: adagrasib
+  combination_with: []
+  source_type: trial
+  source_id: NCT04685135
+  trial_id: NCT04685135
+  trial_name: KRYSTAL-12
+  phase: PHASE3
+  indication: NSCLC
+  arm: Adagrasib
+  dose: 600 mg BID
+  sample_size: 298
+  term: null
+  severity: serious
+  attribution: all_cause
+  affected: 149
+  percent: null
+  quote: "Serious | Adagrasib: 149/298"
+- <<: *krystal_trial
+  term: Diarrhoea
+  affected: 4
+  quote: "Serious | Diarrhoea | Adagrasib: 4/298"
+- <<: *krystal_trial
+  term: Diarrhoea
+  severity: non_serious
+  affected: 169
+  quote: "Other | Diarrhoea | Adagrasib: 169/298"
+- <<: *krystal_trial
+  term: Pneumonia
+  affected: 11
+  quote: "Serious | Pneumonia | Adagrasib: 11/298"
+- &sotorasib_label
+  drug: sotorasib
+  combination_with: []
+  source_type: label
+  source_id: c80a362c-7ac3-4894-a076-0691e68ef8c1
+  trial_id: NCT03600883
+  trial_name: CodeBreaK 100
+  phase: PHASE1_PHASE2
+  indication: NSCLC
+  arm: LUMAKRAS N = 204
+  dose: null
+  sample_size: 204
+  term: Diarrhea
+  severity: any_grade
+  attribution: null
+  affected: null
+  percent: 42
+  quote: &sotorasib_diarrhea |-
+    Table 3. Adverse Reactions (≥ 10%) of Patients with KRAS G12C-Mutated NSCLC who Received LUMAKRAS in CodeBreaK 100 Grading defined by NCI CTCAE version 5.0.
+    Diarrhea | 42 | 5
+- <<: *sotorasib_label
+  severity: grade_3_to_4
+  percent: 5
+  quote: *sotorasib_diarrhea
+- <<: *sotorasib_label
+  term: Hepatotoxicity
+  percent: 25
+  quote: &sotorasib_hepatotoxicity |-
+    Table 3. Adverse Reactions (≥ 10%) of Patients with KRAS G12C-Mutated NSCLC who Received LUMAKRAS in CodeBreaK 100 Grading defined by NCI CTCAE version 5.0.
+    Hepatotoxicity Hepatotoxicity includes alanine aminotransferase increased, aspartate aminotransferase increased, blood bilirubin increased, drug-induced liver injury, hepatitis, hepatotoxicity, liver function test increased, and transaminases increased. | 25 | 12
+- <<: *sotorasib_label
+  term: Hepatotoxicity
+  severity: grade_3_to_4
+  percent: 12
+  quote: *sotorasib_hepatotoxicity
+- <<: *sotorasib_label
+  term: Pneumonia
+  percent: 12
+  quote: &sotorasib_pneumonia |-
+    Table 3. Adverse Reactions (≥ 10%) of Patients with KRAS G12C-Mutated NSCLC who Received LUMAKRAS in CodeBreaK 100 Grading defined by NCI CTCAE version 5.0.
+    Pneumonia Pneumonia includes pneumonia, pneumonia aspiration, pneumonia bacterial, and pneumonia staphylococcal. | 12 | 7
+- <<: *sotorasib_label
+  term: Pneumonia
+  severity: grade_3_to_4
+  percent: 7
+  quote: *sotorasib_pneumonia
+- &crc_label
+  <<: *sotorasib_label
+  combination_with: [panitumumab]
+  trial_id: NCT05198934
+  trial_name: CodeBreaK 300
+  phase: PHASE3
+  indication: CRC
+  arm: LUMAKRAS 960 mg in combination with panitumumab N = 47
+  sample_size: 47
+  percent: 28
+  quote: &crc_diarrhea |-
+    Table 5. Adverse Reactions (≥ 10%) in Patients with KRAS G12C-Mutated mCRC who Received LUMAKRAS 960 mg in Combination with Panitumumab in CodeBreaK 300
+    Diarrhea Diarrhea includes diarrhea, gastroenteritis, and diarrhea hemorrhagic. | 28 | 6 | 26 | 0
+- <<: *crc_label
+  severity: grade_3_to_4
+  percent: 6
+  quote: *crc_diarrhea
+- &adagrasib_label
+  drug: adagrasib
+  combination_with: []
+  source_type: label
+  source_id: 0b8bf078-34c2-4f45-9012-38a8ac082b01
+  trial_id: NCT03785249
+  trial_name: KRYSTAL-1
+  phase: PHASE1_PHASE2
+  indication: NSCLC
+  arm: Adagrasib N = 116
+  dose: null
+  sample_size: 116
+  term: Diarrhea
+  severity: any_grade
+  attribution: null
+  affected: null
+  percent: 70
+  quote: &adagrasib_diarrhea |-
+    Table 3: Adverse Reactions (≥ 20%) in Patients with KRAS G12C-mutated NSCLC Who Received Adagrasib in KRYSTAL-1
+    Diarrhea Grouped term. | 70 | 0.9
+- <<: *adagrasib_label
+  severity: grade_3_to_4
+  percent: 0.9
+  quote: *adagrasib_diarrhea
+- <<: *adagrasib_label
+  term: Hepatotoxicity
+  percent: 37
+  quote: &adagrasib_hepatotoxicity |-
+    Table 3: Adverse Reactions (≥ 20%) in Patients with KRAS G12C-mutated NSCLC Who Received Adagrasib in KRYSTAL-1
+    Hepatotoxicity , Hepatotoxicity includes mixed liver injury, blood alkaline phosphatase increased, alanine aminotransferase increased, aspartate aminotransferase increased, liver function test increased, blood bilirubin increased, and bilirubin conjugated increased. | 37 | 10
+- <<: *adagrasib_label
+  term: Hepatotoxicity
+  severity: grade_3_to_4
+  percent: 10
+  quote: *adagrasib_hepatotoxicity
+- <<: *adagrasib_label
+  term: Pneumonia
+  percent: 24
+  quote: &adagrasib_pneumonia |-
+    Table 3: Adverse Reactions (≥ 20%) in Patients with KRAS G12C-mutated NSCLC Who Received Adagrasib in KRYSTAL-1
+    Pneumonia | 24 | 17
+- <<: *adagrasib_label
+  term: Pneumonia
+  severity: grade_3_to_4
+  percent: 17
+  quote: *adagrasib_pneumonia
+- &codebreak_paper
+  drug: sotorasib
+  combination_with: []
+  source_type: pubmed
+  source_id: "PMID:36764316"
+  trial_id: NCT04303780
+  trial_name: CodeBreaK 200
+  phase: PHASE3
+  indication: NSCLC
+  arm: sotorasib group
+  dose: 960 mg QD
+  sample_size: 169
+  term: null
+  severity: grade_3_or_higher
+  attribution: treatment_related
+  affected: 56
+  percent: 33
+  quote: &codebreak_aggregate >-
+    169 (99%) patients in the sotorasib group and 151 (87%) in the docetaxel group received at least one dose. …
+    Sotorasib was well tolerated, with fewer grade 3 or worse (n=56 [33%] vs n=61 [40%]) and serious treatment-related adverse events compared with docetaxel (n=18 [11%] vs n=34 [23%]).
+- <<: *codebreak_paper
+  severity: serious
+  affected: 18
+  percent: 11
+  quote: *codebreak_aggregate
+- <<: *codebreak_paper
+  term: diarrhoea
+  affected: 20
+  percent: 12
+  quote: >-
+    169 (99%) patients in the sotorasib group and 151 (87%) in the docetaxel group received at least one dose. …
+    For sotorasib, the most common treatment-related adverse events of grade 3 or worse were diarrhoea (n= 20 [12%]), alanine aminotransferase increase (n=13 [8%]), and aspartate aminotransferase increase (n=9 [5%]).
+- drug: adagrasib
+  combination_with: []
+  source_type: pubmed
+  source_id: "PMID:40783289"
+  trial_id: NCT04685135
+  trial_name: KRYSTAL-12
+  phase: PHASE3
+  indication: NSCLC
+  arm: adagrasib
+  dose: 600 mg BID
+  sample_size: 298
+  term: null
+  severity: grade_3_or_higher
+  attribution: treatment_related
+  affected: 140
+  percent: 47
+  quote: >-
+    Grade 3 and above treatment-related adverse events occurred in 140 (47%) of 298 patients treated with adagrasib and 64 (46%) of 140 with docetaxel.
+# PMID:35658005 RESULTS. Denominator is the 116 treated patients.
+# The abstract gives percentages only. PHASE1_PHASE2 describes the registered study.
+- &krystal_1_paper
+  drug: adagrasib
+  combination_with: []
+  source_type: pubmed
+  source_id: "PMID:35658005"
+  trial_id: NCT03785249
+  trial_name: KRYSTAL-1
+  phase: PHASE1_PHASE2
+  indication: NSCLC
+  arm: adagrasib
+  dose: 600 mg BID
+  sample_size: 116
+  term: null
+  severity: any_grade
+  attribution: treatment_related
+  affected: null
+  percent: 97.4
+  quote: &krystal_1_abstract >-
+    As of October 15, 2021, a total of 116 patients with KRASG12C -mutated NSCLC had been treated (median follow-up, 12.9 months); 98.3% had previously received both chemotherapy and immunotherapy. …
+    Treatment-related adverse events occurred in 97.4% of the patients - grade 1 or 2 in 52.6% and grade 3 or higher in 44.8% (including two grade 5 events) - and resulted in drug discontinuation in 6.9% of patients.
+- <<: *krystal_1_paper
+  severity: grade_3_or_higher
+  percent: 44.8
+  quote: *krystal_1_abstract

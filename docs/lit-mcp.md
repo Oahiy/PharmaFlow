@@ -103,12 +103,14 @@ lit-mcp 在同一个工作线程顺序从缓存加载 dense、BM25 和重排模�
 |---|---|---|
 | `search_pubmed` | ESearch 默认查 5 条，上限 10 条，按相关性排序。合并 EFetch 摘要，保留 PMID、标题及期刊论文或图书条目类型，输出顺序与 ESearch 一致。 | 改检索式、`retmax`、排序或所取 PMID。 |
 | `search_trials` | 按疾病、可选药物、分期及关键词检索。默认 5 条，上限 10 条。每条保留 NCT 号、标题、状态和最多各 20 项的疾病、干预和分期。 | 改条件、分页参数或上游 `fields`。 |
-| `get_trial_adverse_events` | 保留源数据的严重／其他口径、`frequencyThreshold`、`timeFrame` 和报告说明。可用 `term` 筛选源事件术语，再按原顺序每类取前 50 个事件。保留所有组及各组报告的分母和计数。人数缺失为 `null`。`has_results=false` 时 `adverse_events=null`。 | 改 NCT 号或上游 `fields`。本地选择 `category`、`term` 或调整行数沿用同一份录制。 |
+| `get_trial_adverse_events` | 保留源数据的严重／其他口径、`frequencyThreshold`、`timeFrame` 和报告说明。`term` 在截断前按规范化的术语子串筛选，根据常见医学词缀统一英美拼写（如 Dyspnea 与 Dyspnoea），兼容 increased/decreased 语序。结果保留源术语原文。每类按原顺序最多返回 50 行，`returned_count < matched_count` 表示本次匹配结果被截断。保留所有组及各组报告的分母、计数和标准化剂量 `dose`。人数缺失为 `null`。`has_results=false` 时 `adverse_events=null`。 | 改 NCT 号或上游 `fields`。本地选择 `category`、`term` 或调整行数沿用同一份录制。 |
 | `get_label_section` | 用精确通用名匹配，按生效日期降序取第一份，同日沿用上游排序。保留 `set_id`、`effective_time` 和请求的章节。普通章节最多取 5 段；缺失章节返回 `status=missing` 与 `content=null`。 | 改药名、上游排序或 `limit`。选择其他本地支持的章节沿用同一份录制。 |
 
 PubMed 摘要、试验时间范围和说明书普通章节文本最多返回 4,000 个字符，附 `truncated` 和 `original_length`。`adverse_reactions_table` 的所有 HTML 块原样返回，带原始长度与 `truncated=false`，方便 Task 9 解析完整表格。修改本地文本长度或列表裁剪规则可复用录制文件。
 
 `term` 按 ClinicalTrials.gov 的事件原文做大小写无关的子串匹配。查 ALT 升高时可用完整术语 `Alanine aminotransferase increased`。结果原样回显 `term`，每类事件分别提供 `total_count`（源表行数）、`matched_count`（匹配行数）和 `returned_count`（裁剪后的行数）。省略 `term` 时，匹配行数等于源表行数。`matched_count=0` 表示本次文字匹配没有命中。缺失或未请求的类别为 `null`。
+
+组别的 `dose` 取自组描述中的剂量和频次，例如 `960 mg QD`、`600 mg BID`、`75 mg/m2 Q3W`。任一项缺失或无法识别时，该字段为 `null`。
 
 `search_evidence` 的 `request` 只有英文 `query`。Agent 先把中文问题转为英文检索词。工具展开查询中的药名别名，再让 Qdrant 用 RRF 融合 dense 和 BM25 各自的前 30 条。客户端按 RRF 分数降序排列全部融合候选，同分按稳定点 ID 升序排列，取前 30 条。cross-encoder 重排后返回最多 8 条。结果包含原始与扩展查询、`citation_id`、来源及原文链接、片段正文和 `rerank_score`。检索由工作线程执行，Qdrant 或模型错误会传给调用方。
 

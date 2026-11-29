@@ -12,15 +12,16 @@ from pydantic import JsonValue
 
 from agent.config import PROJECT_ROOT, AgentSettings, LLMSettings
 from agent.context import KEEP_UNITS, SUMMARY_PROMPT, TOKEN_BUDGET
+from agent.evidence.extraction import AE_EXTRACTOR, AE_EXTRACTOR_PROMPT
 from agent.graph import single_system_prompt
 from agent.llm import TEMPERATURE
 from agent.multi import (
     CRITIC,
     PLANNER,
     REPORTER,
-    REPORTER_PROMPT,
     WORKER_NODES,
     planner_system_prompt,
+    reporter_system_prompt,
     tool_catalog,
     worker_system_prompt,
 )
@@ -61,14 +62,31 @@ def graph_config(
     models: dict[str, JsonValue] = {}
     worker_tools: dict[str, JsonValue] = {}
     legacy: dict[str, JsonValue] = {}
+    ae_prompts: dict[str, JsonValue] = {}
     if graph.mode == "multi":
         catalog = tool_catalog(tools)
-        prompts = {PLANNER: planner_system_prompt(catalog), REPORTER: REPORTER_PROMPT}
+        prompts = {
+            PLANNER: planner_system_prompt(catalog),
+            REPORTER: reporter_system_prompt(),
+        }
         for kind, name in WORKER_NODES.items():
-            prompts[name] = worker_system_prompt(kind)
+            prompts[name] = worker_system_prompt(kind, catalog[kind])
             worker_tools[name] = tool_schema_digest(list(catalog[kind].values()))
         models.update({node: model for node in prompts})
         models[CRITIC] = None
+        extraction = settings.extraction_llm
+        assert extraction is not None
+        prompts[AE_EXTRACTOR] = AE_EXTRACTOR_PROMPT
+        models[AE_EXTRACTOR] = public_model_config(extraction)
+        ae_prompts = {
+            name: sha256(prompt.encode("utf-8")).hexdigest()
+            for name, prompt in {
+                WORKER_NODES["lit"]: worker_system_prompt(
+                    "lit", catalog["lit"], adverse_events=True
+                ),
+                REPORTER: reporter_system_prompt(adverse_events=True),
+            }.items()
+        }
     else:
         prompts = {"agent": single_system_prompt(graph)}
         models["agent"] = model
@@ -100,6 +118,7 @@ def graph_config(
             for node, prompt in prompts.items()
         },
         "worker_tool_schema_sha256": worker_tools,
+        "ae_node_system_prompt_sha256": ae_prompts,
     }
 
 

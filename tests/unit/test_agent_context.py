@@ -28,11 +28,18 @@ def test_compression_defaults_and_summary_model_validation(mode, monkeypatch):
         "LLM_API_KEY": "test",
     }.items():
         monkeypatch.setenv(name, value)
+    if mode == "multi":
+        with pytest.raises(ValidationError, match="LLM_CHEAP_MODEL"):
+            AgentSettings.from_env()
+        monkeypatch.setenv("LLM_CHEAP_MODEL", "deepseek-flash")
     settings = AgentSettings.from_env()
     assert settings.graph.mode == mode
     assert not settings.graph.trim_tool_fields and not settings.graph.summarize_history
     assert settings.graph.structured_worker_results
     assert settings.summary_llm is None
+    if mode == "multi":
+        assert settings.extraction_llm.model == "deepseek-flash"
+        monkeypatch.delenv("LLM_CHEAP_MODEL")
     monkeypatch.setenv("AGENT_SUMMARIZE_HISTORY", "true")
     with pytest.raises(ValidationError, match="LLM_CHEAP_MODEL"):
         AgentSettings.from_env()
@@ -84,6 +91,7 @@ async def test_workers_get_original_follow_up_history_and_one_parent_summary(
         [compute_properties],
         InMemorySaver(),
         settings=GraphSettings(mode="multi", summarize_history=summarize),
+        extraction_model=model,
         summary_model=cheap,
     )
     config = config_for(graph)
@@ -217,6 +225,7 @@ async def test_worker_summarizes_complete_react_units_and_keeps_dataset_ids(
         [export_properties, compute_properties],
         InMemorySaver(),
         settings=GraphSettings(mode="multi", summarize_history=True),
+        extraction_model=model,
         summary_model=cheap,
     )
     config = config_for(graph)
@@ -286,6 +295,7 @@ async def test_field_trimming_and_reporter_projection_are_independent(
         settings=GraphSettings(
             mode="multi", trim_tool_fields=trim, structured_worker_results=structured
         ),
+        extraction_model=model,
     )
     output = await graph.ainvoke(turn("查证据"), config_for(graph))
     original = output["evidence_results"][0].messages[2]

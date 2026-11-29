@@ -34,7 +34,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # Strict checkpoint deserialization is configured at LangGraph import time.
     load_environment()
     from agent.graph import build_graph
-    from agent.llm import create_llm, create_summary_llm
+    from agent.llm import create_extraction_llm, create_llm, create_summary_llm
     from agent.mcp_client import lit_env_from_process, open_mcp_tools
     from agent.persistence import open_connection_pool, setup_checkpointer
     from agent.tracing import langfuse_turn_trace, open_langfuse
@@ -62,6 +62,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                     checkpointer,
                     settings=settings.graph,
                     summary_model=create_summary_llm(settings),
+                    extraction_model=create_extraction_llm(settings),
                 )
                 yield
 

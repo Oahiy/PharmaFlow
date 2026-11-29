@@ -1,0 +1,167 @@
+- id: codebreak-200-synthetic-update
+  label: conflict
+  origin: synthetic
+  note: "保留 CodeBreaK 200 的剂量、人群和 ≥3 级治疗相关口径，虚构更新分析的 130/169，以验证区间不重叠时的判定。"
+  query: &sotorasib_query
+    drugs: [sotorasib]
+    terms: []
+    indication: NSCLC
+    phase: PHASE3
+    severity: grade_3_or_higher
+    attribution: treatment_related
+  records:
+    - &codebreak_paper
+      evidence_id: ae-bd94fa09cb
+      drug: sotorasib
+      combination_with: []
+      source_type: pubmed
+      source_id: "PMID:36764316"
+      trial_id: NCT04303780
+      trial_name: CodeBreaK 200
+      phase: PHASE3
+      indication: NSCLC
+      arm: sotorasib group
+      dose: 960 mg QD
+      sample_size: 169
+      term: null
+      severity: grade_3_or_higher
+      attribution: treatment_related
+      affected: 56
+      percent: 33
+      quote: >-
+        169 (99%) patients in the sotorasib group and 151 (87%) in the docetaxel group received at least one dose. …
+        Sotorasib was well tolerated, with fewer grade 3 or worse (n=56 [33%] vs n=61 [40%]) and serious treatment-related adverse events compared with docetaxel (n=18 [11%] vs n=34 [23%]).
+    - <<: *codebreak_paper
+      evidence_id: ae-fbbf716614
+      source_id: "SYNTHETIC:CODEBREAK-200-UPDATE"
+      affected: 130
+      percent: null
+      quote: "Synthetic update: 130 of 169 sotorasib patients had grade 3 or higher treatment-related adverse events."
+- id: krystal-12-synthetic-paper
+  label: conflict
+  origin: synthetic
+  note: "保留 KRYSTAL-12 的剂量、人群和严重全因口径，虚构论文记录 65/298，以验证与登记结果的冲突。"
+  query:
+    drugs: [adagrasib]
+    terms: []
+    indication: NSCLC
+    phase: PHASE3
+    severity: serious
+    attribution: all_cause
+  records:
+    - &krystal_trial
+      evidence_id: ae-c78e5945a4
+      drug: adagrasib
+      combination_with: []
+      source_type: trial
+      source_id: NCT04685135
+      trial_id: NCT04685135
+      trial_name: KRYSTAL-12
+      phase: PHASE3
+      indication: NSCLC
+      arm: Adagrasib
+      dose: 600 mg BID
+      sample_size: 298
+      term: null
+      severity: serious
+      attribution: all_cause
+      affected: 149
+      percent: null
+      quote: "Serious | Adagrasib: 149/298"
+    - <<: *krystal_trial
+      evidence_id: ae-ae43ace656
+      source_type: pubmed
+      source_id: "SYNTHETIC:KRYSTAL-12-PAPER"
+      affected: 65
+      quote: "Synthetic publication: 65 of 298 adagrasib patients had serious all-cause adverse events."
+- id: codebreak-200-severity-and-attribution
+  label: false_conflict
+  origin: recorded
+  note: "同一试验及剂量下，论文报告 ≥3 级治疗相关事件，登记结果报告严重全因事件。"
+  query: *sotorasib_query
+  records:
+    - *codebreak_paper
+    - evidence_id: ae-6eb4929c4f
+      drug: sotorasib
+      combination_with: []
+      source_type: trial
+      source_id: NCT04303780
+      trial_id: NCT04303780
+      trial_name: CodeBreaK 200
+      phase: PHASE3
+      indication: NSCLC
+      arm: AMG 510
+      dose: 960 mg QD
+      sample_size: 169
+      term: null
+      severity: serious
+      attribution: all_cause
+      affected: 91
+      percent: null
+      quote: "Serious | AMG 510: 91/169"
+- id: adagrasib-pneumonia-across-trials
+  label: false_conflict
+  origin: recorded
+  note: "KRYSTAL-1 说明书报告 3–4 级肺炎，KRYSTAL-12 登记结果报告严重全因肺炎。"
+  query:
+    drugs: [adagrasib]
+    indication: NSCLC
+    terms: [pneumonia]
+  records:
+    - &krystal_label
+      evidence_id: ae-d571184d34
+      drug: adagrasib
+      combination_with: []
+      source_type: label
+      source_id: 0b8bf078-34c2-4f45-9012-38a8ac082b01
+      trial_id: NCT03785249
+      trial_name: KRYSTAL-1
+      phase: PHASE1_PHASE2
+      indication: NSCLC
+      arm: Adagrasib N = 116
+      dose: null
+      sample_size: 116
+      term: Pneumonia
+      severity: grade_3_to_4
+      attribution: null
+      affected: null
+      percent: 17
+      quote: |-
+        Table 3: Adverse Reactions (≥ 20%) in Patients with KRAS G12C-mutated NSCLC Who Received Adagrasib in KRYSTAL-1
+        Pneumonia | 24 | 17
+    - <<: *krystal_trial
+      evidence_id: ae-8b0737e51a
+      term: Pneumonia
+      affected: 11
+      quote: "Serious | Pneumonia | Adagrasib: 11/298"
+- id: missing-phase-3-adagrasib-aggregate
+  label: missing
+  origin: recorded
+  note: "用两条真实记录模拟仅检出 CodeBreaK 200 论文和 KRYSTAL-12 登记结果时的缺口。"
+  query:
+    <<: *sotorasib_query
+    drugs: [sotorasib, adagrasib]
+  records:
+    - *codebreak_paper
+    - *krystal_trial
+- id: missing-phase-3-adagrasib-diarrhea
+  label: missing
+  origin: recorded
+  note: "检索结果包含早期试验说明书的分级数据及三期试验的严重全因数据。"
+  query:
+    <<: *sotorasib_query
+    drugs: [adagrasib]
+    terms: [diarrhea]
+  records:
+    - <<: *krystal_label
+      evidence_id: ae-9e5b8983b2
+      term: Diarrhea
+      percent: 0.9
+      quote: |-
+        Table 3: Adverse Reactions (≥ 20%) in Patients with KRAS G12C-mutated NSCLC Who Received Adagrasib in KRYSTAL-1
+        Diarrhea Grouped term. | 70 | 0.9
+    - <<: *krystal_trial
+      evidence_id: ae-70a8e73c63
+      term: Diarrhoea
+      affected: 4
+      quote: "Serious | Diarrhoea | Adagrasib: 4/298"

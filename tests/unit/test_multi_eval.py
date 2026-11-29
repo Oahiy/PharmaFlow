@@ -5,6 +5,7 @@ from uuid import UUID, uuid4
 import pytest
 from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import InMemorySaver
+from pydantic import ValidationError
 from test_multi_graph import config_for, request, task, turn
 
 from agent.config import AgentSettings, GraphSettings, LLMSettings
@@ -12,6 +13,7 @@ from agent.graph import build_graph
 from eval.cases import CASE_DIRECTORY, EvalCase, load_cases
 from eval.compare import GRAPH_CONFIG_FIELDS, read_comparison
 from eval.provenance import graph_config
+from eval.run import evaluate
 from eval.runner import execute_case, run_suite
 from eval.scoring import multi_score_messages, observed_calls, score_case
 from eval.usage import AgentUsage
@@ -32,7 +34,7 @@ def settings_for(mode, *, summarize_history=False, trim_tool_fields=False):
             summarize_history=summarize_history,
             trim_tool_fields=trim_tool_fields,
         ),
-        cheap_model="cheap" if summarize_history else None,
+        cheap_model="cheap" if summarize_history or mode == "multi" else None,
     )
 
 
@@ -96,7 +98,11 @@ async def test_merged_branch_records_score_like_single_agent(
         }
     )
     multi = build_graph(
-        multi_model, tools, InMemorySaver(), settings=GraphSettings(mode="multi")
+        multi_model,
+        tools,
+        InMemorySaver(),
+        settings=GraphSettings(mode="multi"),
+        extraction_model=multi_model,
     )
     multi_state = await multi.ainvoke(turn(case.question), config_for(multi))
     raw = multi_score_messages(multi_state)
@@ -127,7 +133,11 @@ async def test_e02_reporter_diagnostics_survive_scoring_and_account_for_models(
     )
     model = task8_model(replies={"Planner": [planner], "Reporter": [report]})
     graph = build_graph(
-        model, [], InMemorySaver(), settings=GraphSettings(mode="multi")
+        model,
+        [],
+        InMemorySaver(),
+        settings=GraphSettings(mode="multi"),
+        extraction_model=model,
     )
     usage = AgentUsage()
     config = {**config_for(graph), "callbacks": [usage]}
@@ -162,7 +172,11 @@ async def test_reporter_allows_user_provided_ids_and_ignores_bare_numbers(
         }
     )
     graph = build_graph(
-        model, [], InMemorySaver(), settings=GraphSettings(mode="multi")
+        model,
+        [],
+        InMemorySaver(),
+        settings=GraphSettings(mode="multi"),
+        extraction_model=model,
     )
     state = await graph.ainvoke(
         turn("我给的编号是 NCT04303780 和 PMID:123。"), config_for(graph)
@@ -183,6 +197,22 @@ async def test_multi_self_healing_suite_is_rejected_before_start(task8_model):
             callback_factory=lambda *args: None,
             case_directory=CASE_DIRECTORY.parent / "cases_self_healing",
         )
+
+
+async def test_multi_eval_requires_cheap_model_before_starting_langfuse(monkeypatch):
+    for name, value in {
+        "AGENT_GRAPH_MODE": "multi",
+        "LANGFUSE_TRACING_ENABLED": "false",
+        "DATABASE_URL": "postgresql://localhost/test",
+        "LLM_BASE_URL": "https://example.invalid/v1",
+        "LLM_API_KEY": "test",
+        "LLM_MODEL": "strong",
+    }.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.delenv("LLM_CHEAP_MODEL", raising=False)
+
+    with pytest.raises(ValidationError, match="LLM_CHEAP_MODEL"):
+        await evaluate("missing-cheap-model")
 
 
 @pytest.mark.parametrize(
@@ -243,6 +273,7 @@ async def test_new_graph_provenance_compare_uses_separate_fields(monkeypatch, mc
         "LitResearcher",
         "MolAnalyst",
         "Reporter",
+        "AEExtractor",
         "summary",
     }
     assert set(second["worker_tool_schema_sha256"]) == {"LitResearcher", "MolAnalyst"}

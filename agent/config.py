@@ -18,6 +18,9 @@ from pydantic import (
 )
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+type CheapModelName = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1)
+]
 
 
 def load_environment() -> None:
@@ -40,6 +43,10 @@ def api_revision() -> str | None:
     if (PROJECT_ROOT / ".git").exists() and which("git") is not None:
         return git_commit()
     return None
+
+
+class _ExtractionModelEnv(BaseModel):
+    name: CheapModelName = Field(validation_alias="LLM_CHEAP_MODEL")
 
 
 class LLMSettings(BaseModel):
@@ -68,6 +75,16 @@ class LLMSettings(BaseModel):
                 "disable_thinking": os.getenv("LLM_DISABLE_THINKING", "false"),
             }
         )
+
+    def for_extraction(self, model: str) -> Self:
+        return self.model_copy(update={"model": model})
+
+    @classmethod
+    def extraction_from_env(cls) -> Self:
+        extraction = _ExtractionModelEnv.model_validate(
+            {"LLM_CHEAP_MODEL": os.getenv("LLM_CHEAP_MODEL")}
+        )
+        return cls.from_env().for_extraction(extraction.name)
 
 
 class DatabaseSettings(BaseModel):
@@ -108,15 +125,15 @@ class GraphSettings(BaseModel):
 class AgentSettings(DatabaseSettings):
     llm: LLMSettings
     graph: GraphSettings = Field(default_factory=GraphSettings)
-    cheap_model: (
-        Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)] | None
-    ) = None
+    cheap_model: CheapModelName | None = None
 
     @model_validator(mode="after")
-    def require_summary_model(self) -> Self:
-        if self.graph.summarize_history and self.cheap_model is None:
+    def require_cheap_model(self) -> Self:
+        if (
+            self.graph.mode == "multi" or self.graph.summarize_history
+        ) and self.cheap_model is None:
             raise ValueError(
-                "开启 AGENT_SUMMARIZE_HISTORY 时必须设置 LLM_CHEAP_MODEL。"
+                "使用多智能体模式或开启 AGENT_SUMMARIZE_HISTORY 时必须设置 LLM_CHEAP_MODEL。"
             )
         return self
 
@@ -126,6 +143,13 @@ class AgentSettings(DatabaseSettings):
             return None
         assert self.cheap_model is not None
         return self.llm.model_copy(update={"model": self.cheap_model})
+
+    @property
+    def extraction_llm(self) -> LLMSettings | None:
+        if self.graph.mode != "multi":
+            return None
+        assert self.cheap_model is not None
+        return self.llm.for_extraction(self.cheap_model)
 
     @classmethod
     def from_env(cls) -> Self:

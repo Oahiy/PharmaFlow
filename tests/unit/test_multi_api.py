@@ -71,6 +71,7 @@ async def test_sse_streams_reporter_only_and_correlates_parallel_tool_results(
         [search_trials, compute_properties],
         InMemorySaver(),
         settings=GraphSettings(mode="multi"),
+        extraction_model=model,
     )
     thread = uuid4()
     events = await frames(graph, thread, "分别查证据和算性质")
@@ -174,6 +175,7 @@ async def test_pending_or_failed_report_shows_current_user_and_ordered_available
         [search_trials, compute_properties],
         InMemorySaver(),
         settings=GraphSettings(mode="multi"),
+        extraction_model=model,
     )
     monkeypatch.setitem(app.dependency_overrides, get_agent_graph, lambda: graph)
     config = config_for(graph)
@@ -240,6 +242,7 @@ async def test_completed_first_turn_chart_renders_after_second_turn_resets_resul
         [create_run_python_tool(execute)],
         InMemorySaver(),
         settings=GraphSettings(mode="multi"),
+        extraction_model=model,
     )
     monkeypatch.setitem(app.dependency_overrides, get_agent_graph, lambda: graph)
     config = config_for(graph)

@@ -10,10 +10,12 @@ from langchain_mcp_adapters.client import MultiServerMCPClient
 from langchain_mcp_adapters.tools import load_mcp_tools
 
 from mcp_servers.chem.datasets import upload_directory
+from mcp_servers.lit.config import DEFAULT_LIT_MODE
 
 from .config import PROJECT_ROOT
 
 MCP_SERVER = "mcp_server"
+MCP_LIT_MODE = "lit_mcp_mode"
 
 
 def lit_env_from_process() -> dict[str, str]:
@@ -64,7 +66,10 @@ async def open_mcp_tools(
         chem_tools = await load_mcp_tools(chem_session)
         lit_tools = await load_mcp_tools(lit_session)
         for server, tools in (("chem", chem_tools), ("lit", lit_tools)):
+            source = {MCP_SERVER: server}
+            if server == "lit":
+                source[MCP_LIT_MODE] = lit_env.get("LIT_MCP_MODE", DEFAULT_LIT_MODE)
             for tool in tools:
                 metadata = {} if tool.metadata is None else tool.metadata
-                tool.metadata = {**metadata, MCP_SERVER: server}
+                tool.metadata = {**metadata, **source}
         yield [*chem_tools, *lit_tools]
