@@ -36,7 +36,7 @@ COPY rag/ ./rag/
 COPY sandbox/ ./sandbox/
 COPY skills/ ./skills/
 COPY data/candidates.csv ./data/
-CMD ["python", "-m", "uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["python", "-m", "api.serve", "--host", "0.0.0.0"]
 
 FROM dependencies AS ui
 COPY mcp_servers/__init__.py ./mcp_servers/

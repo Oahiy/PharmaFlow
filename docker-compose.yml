@@ -28,6 +28,7 @@ services:
       retries: 15
 
   lit-mcp:
+    restart: on-failure
     build:
       context: .
       target: lit-mcp
@@ -48,6 +49,7 @@ services:
       start_period: 120s
 
   chem-mcp:
+    restart: on-failure
     build:
       context: .
       target: chem-mcp
@@ -60,6 +62,7 @@ services:
     healthcheck: *app_health
 
   api:
+    restart: on-failure
     build:
       context: .
       target: api

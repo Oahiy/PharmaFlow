@@ -8,7 +8,9 @@ import pytest
 import uvicorn
 from langchain_core.messages import ToolMessage
 from starlette.middleware import Middleware
+from starlette.responses import Response
 
+from agent import mcp_client
 from agent.mcp_client import MCP_LIT_MODE, MCP_SERVER, open_mcp_tools
 from agent.references import structured_result
 from mcp_servers.chem.models import MoleculeProperties, PropertiesResult
@@ -36,12 +38,12 @@ class RecordSessions:
 
 
 @asynccontextmanager
-async def serve(mcp):
+async def serve(mcp, *, middleware=()):
     posts = []
     app = mcp.http_app(
         transport="streamable-http",
         stateless_http=False,
-        middleware=[Middleware(RecordSessions, posts=posts)],
+        middleware=[Middleware(RecordSessions, posts=posts), *middleware],
     )
     server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
     server.capture_signals = nullcontext
@@ -126,3 +128,50 @@ async def test_open_mcp_tools_reuses_stateful_http_sessions_and_marks_tools(
         assert initialization is None
         assert len(session_ids) >= 4
         assert len(set(session_ids)) == 1 and session_ids[0] is not None
+
+
+async def test_http_probe_rejects_a_terminated_session_during_idle_time(monkeypatch):
+    terminated = asyncio.Event()
+
+    class RejectTerminatedSession:
+        def __init__(self, app):
+            self.app = app
+
+        async def __call__(self, scope, receive, send):
+            if (
+                terminated.is_set()
+                and scope["type"] == "http"
+                and scope["method"] == "POST"
+                and scope["path"] == "/mcp"
+            ):
+                await Response(status_code=404)(scope, receive, send)
+                return
+            await self.app(scope, receive, send)
+
+    lit = create_server(
+        client_factory=lambda: open_http(LitSettings(mode="replay")),
+        retriever_factory=lambda: nullcontext(Mock(spec=Retriever)),
+    )
+    monkeypatch.setattr(mcp_client, "_HTTP_PING_INTERVAL_SECONDS", 0.02)
+    async with (
+        asyncio.timeout(10),
+        serve(chem_mcp) as (chem_url, _),
+        serve(lit, middleware=[Middleware(RejectTerminatedSession)]) as (lit_url, _),
+    ):
+        monkeypatch.setenv("CHEM_MCP_URL", f"{chem_url}/mcp")
+        monkeypatch.setenv("LIT_MCP_URL", f"{lit_url}/mcp")
+        with pytest.raises(ExceptionGroup) as failure:
+            async with open_mcp_tools(lit_env={"LIT_MCP_MODE": "replay"}):
+                terminated.set()
+                await asyncio.Event().wait()
+
+    assert (
+        failure.value.subgroup(
+            lambda exc: (
+                isinstance(exc, RuntimeError)
+                and "lit-mcp 会话探活失败" in str(exc)
+                and "Session terminated" in str(exc)
+            )
+        )
+        is not None
+    )

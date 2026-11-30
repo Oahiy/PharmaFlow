@@ -70,15 +70,22 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                     skills=skills,
                     store=store,
                 )
-                yield
+                try:
+                    yield
+                finally:
+                    app.state.graph = None
 
 
 app = FastAPI(title="PharmaFlow Agent", lifespan=lifespan)
+app.state.graph = None
 router = APIRouter(prefix="/api")
 
 
-def get_agent_graph(request: Request) -> "CompiledStateGraph":
-    return request.app.state.graph
+async def get_agent_graph(request: Request) -> "CompiledStateGraph":
+    graph: CompiledStateGraph | None = request.app.state.graph
+    if graph is None:
+        raise HTTPException(503, "分析服务暂不可用。")
+    return graph
 
 
 def get_upload_settings(request: Request) -> UploadSettings:
@@ -92,7 +99,9 @@ def get_turn_tracer(request: Request) -> TurnTracer | None:
 GraphDependency = Annotated["CompiledStateGraph", Depends(get_agent_graph)]
 
 
-async def claim_thread(thread_id: UUID, request: Request) -> AsyncIterator[None]:
+async def claim_thread(
+    thread_id: UUID, request: Request, _graph: GraphDependency
+) -> AsyncIterator[None]:
     # This session owns the lock until the SSE response closes. Keep it separate
     # from the checkpoint pool so active runs cannot exhaust their own writers.
     async with await AsyncConnection.connect(
@@ -108,12 +117,12 @@ async def claim_thread(thread_id: UUID, request: Request) -> AsyncIterator[None]
         yield
 
 
-@app.get("/health")
-async def health() -> dict[str, str]:
+@app.get("/health", responses={503: {"description": "分析服务暂不可用"}})
+async def health(_graph: GraphDependency) -> dict[str, str]:
     return {"status": "ok"}
 
 
-@router.post("/threads")
+@router.post("/threads", dependencies=[Depends(get_agent_graph)])
 async def create_thread() -> ThreadCreated:
     return ThreadCreated(thread_id=uuid4())
 

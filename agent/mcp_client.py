@@ -1,5 +1,6 @@
 """Keep both MCP sessions open for the lifetime of the agent."""
 
+import asyncio
 import os
 import sys
 from collections.abc import AsyncIterator, Mapping
@@ -9,6 +10,7 @@ from langchain_core.tools import BaseTool
 from langchain_mcp_adapters.client import MultiServerMCPClient
 from langchain_mcp_adapters.sessions import Connection
 from langchain_mcp_adapters.tools import load_mcp_tools
+from mcp import ClientSession, McpError
 
 from mcp_servers.chem.datasets import derived_directory, upload_directory
 from mcp_servers.lit.config import DEFAULT_LIT_MODE
@@ -17,6 +19,8 @@ from .config import PROJECT_ROOT, MCPSettings
 
 MCP_SERVER = "mcp_server"
 MCP_LIT_MODE = "lit_mcp_mode"
+_HTTP_PING_INTERVAL_SECONDS = 5
+_HTTP_PING_TIMEOUT_SECONDS = 3
 
 
 def lit_env_from_process() -> dict[str, str]:
@@ -61,6 +65,16 @@ def _stdio_connections(lit_env: Mapping[str, str]) -> dict[str, Connection]:
     }
 
 
+async def _watch_http_session(server: str, session: ClientSession) -> None:
+    while True:
+        await asyncio.sleep(_HTTP_PING_INTERVAL_SECONDS)
+        try:
+            async with asyncio.timeout(_HTTP_PING_TIMEOUT_SECONDS):
+                await session.send_ping()
+        except (McpError, TimeoutError) as exc:
+            raise RuntimeError(f"{server}-mcp 会话探活失败：{exc!r}") from exc
+
+
 @asynccontextmanager
 async def open_mcp_tools(
     *, lit_env: Mapping[str, str], force_stdio: bool = False
@@ -78,14 +92,27 @@ async def open_mcp_tools(
     async with (
         client.session("chem") as chem_session,
         client.session("lit") as lit_session,
+        asyncio.TaskGroup() as probes,
     ):
-        chem_tools = await load_mcp_tools(chem_session)
-        lit_tools = await load_mcp_tools(lit_session)
-        for server, tools in (("chem", chem_tools), ("lit", lit_tools)):
+        sessions = (("chem", chem_session), ("lit", lit_session))
+        all_tools: list[BaseTool] = []
+        for server, session in sessions:
             source = {MCP_SERVER: server}
             if server == "lit":
                 source[MCP_LIT_MODE] = lit_env.get("LIT_MCP_MODE", DEFAULT_LIT_MODE)
-            for tool in tools:
+            for tool in await load_mcp_tools(session):
                 metadata = {} if tool.metadata is None else tool.metadata
                 tool.metadata = {**metadata, **source}
-        yield [*chem_tools, *lit_tools]
+                all_tools.append(tool)
+
+        watches = []
+        if settings.chem_url is not None:
+            watches = [
+                probes.create_task(_watch_http_session(server, session))
+                for server, session in sessions
+            ]
+        try:
+            yield all_tools
+        finally:
+            for watch in watches:
+                watch.cancel()

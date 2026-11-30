@@ -87,6 +87,15 @@ flowchart TD
 
 ### 启动完整服务栈
 
+完整六服务演示要求给 Docker 虚拟机分配至少 **4 GiB** 内存。已运行的 Colima 可先停止，再以新的内存配额启动。
+
+```sh
+colima stop
+colima start --memory 4
+```
+
+在 4 GiB Colima 上用已有镜像和索引启动六服务，虚拟机内存的采样峰值约为 **1.10 GiB**。同一套服务串行运行三条在线端到端用例（临床证据、上传出图、重启 API 后恢复审批）时，采样峰值约为 **1.95 GiB**。数据取自虚拟机 `/proc/meminfo` 的 `MemTotal - MemAvailable`，约每 0.5 秒采样一次。
+
 准备 Docker Engine（或 Docker Desktop）。在项目根目录复制 [.env.example](.env.example) 为 `.env`，填入 `LLM_API_KEY`，并确认 `LLM_BASE_URL`、`LLM_MODEL`（默认 `deepseek-v4-pro`）与 `LLM_CHEAP_MODEL`（默认 `deepseek-flash`）指向同一兼容端点。如需开启追踪，填入同一 Langfuse Cloud 项目的密钥与区域地址；仅在本地体验功能可设 `LANGFUSE_TRACING_ENABLED=false`。
 
 ```sh
@@ -99,6 +108,7 @@ docker compose up --build
 
 - 镜像构建阶段会自动安装锁定依赖并将 3 个 FastEmbed 模型预置到 `lit-mcp` 镜像内，容器启动无需再次联网下载模型。
 - `lit-mcp` 首次启动时会自动从随仓库提供的语料构建 Qdrant `kras_evidence` 索引；后续启动则直接执行语料 SHA-256、模型名称与点数的严格校验。
+- API 在后台对两个长期 MCP 会话探活。运行时失效后，`/health` 和会话入口在进程退出前返回 HTTP 503，API 以非 0 状态退出。MCP 和 API 容器使用不限重启次数的 `on-failure` 策略，API 启动时重新建立会话和连接池。恢复期间正在执行的请求可能中断，已入库的会话和待审批状态可继续读取。
 - 6 个服务（`postgres`、`qdrant`、`lit-mcp`、`chem-mcp`、`api`、`ui`）全部健康后，打开浏览器访问 Streamlit 界面：`http://127.0.0.1:8501`（API 地址为 `http://127.0.0.1:8000`）。
 
 ### 三大核心场景交互演示
@@ -214,7 +224,7 @@ uv run python -m rag.index --if-needed
 docker build -t pharmaflow-sandbox:1 sandbox
 
 # 终端 1：启动多智能体 API
-AGENT_GRAPH_MODE=multi uv run uvicorn api.main:app
+AGENT_GRAPH_MODE=multi uv run python -m api.serve
 
 # 终端 2：启动 Streamlit 前端
 uv run streamlit run ui/app.py
