@@ -17,6 +17,9 @@ dist/
 # 开发计划的本地 HTML 预览
 /docs/plan.html
 
+# 本地求职材料
+/docs/resume.md
+
 # 密钥和本地配置
 .env
 .env.*
@@ -24,6 +27,7 @@ dist/
 
 # 运行时数据（录制的 HTTP 响应和 data/candidates.csv 要提交）
 data/uploads/
+data/derived/
 data/artifacts/
 
 # 模型缓存

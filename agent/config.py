@@ -97,6 +97,25 @@ class DatabaseSettings(BaseModel):
         return cls.model_validate({"database_url": os.getenv("DATABASE_URL")})
 
 
+class MCPSettings(BaseModel):
+    model_config = ConfigDict(hide_input_in_errors=True)
+
+    chem_url: HttpUrl | None = Field(default=None, validation_alias="CHEM_MCP_URL")
+    lit_url: HttpUrl | None = Field(default=None, validation_alias="LIT_MCP_URL")
+
+    @model_validator(mode="after")
+    def require_url_pair(self) -> Self:
+        if (self.chem_url is None) != (self.lit_url is None):
+            raise ValueError("CHEM_MCP_URL 和 LIT_MCP_URL 必须同时设置或同时省略。")
+        return self
+
+    @classmethod
+    def from_env(cls) -> Self:
+        return cls.model_validate(
+            {name: os.getenv(name) for name in ("CHEM_MCP_URL", "LIT_MCP_URL")}
+        )
+
+
 type GraphMode = Literal["single", "multi"]
 type SkillsMode = Literal["on_demand", "inline"]
 

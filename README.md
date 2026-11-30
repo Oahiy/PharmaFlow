@@ -1,68 +1,255 @@
 # PharmaFlow Agent
 
-## 构建 Task 7 证据语料
+围绕 **KRAS G12C** 靶点的药物早期研发证据核查与分子评估多智能体系统。系统在同一套有状态会话中串联三类核心工作流，本地演示与评测以已上市抑制剂 **sotorasib**、**adagrasib** 及 ChEMBL 候选化合物集为样本：
 
-从项目根目录录制 PubMed 摘要、准备 FastEmbed 缓存，再回放构建 `data/corpus/chunks.jsonl`。随仓库提供的试验和说明书录制也会用于构建。 [录制与构建命令](docs/lit-mcp.md#task-7-证据语料)
+| 核心场景 | 工作流闭环 |
+| --- | --- |
+| **临床安全性证据核查** | 联合检索 PubMed 摘要、ClinicalTrials.gov 试验结果与 openFDA 药品说明书；按药物、试验分期、剂量、人群、分级与归因对齐口径，基于 Wilson 置信区间识别跨源冲突并自动补充检索缺口。 |
+| **候选分子类药性筛选** | 上传含 `smiles` 列的化合物 CSV；由 `chem-mcp`（RDKit）确定性计算描述符并执行可配置 Lipinski 与 PAINS 过滤，开放式排序、统计与作图由一次性受限 Docker 沙盒执行并支持按错误类型自愈。 |
+| **人工审批下的分子改造** | RDKit 按预定义反应 SMARTS 枚举降 LogP 类似物，模型负责排序与化学性质权衡说明；通过子图级 `interrupt()` 暂停等待人工勾选或编辑 SMILES，恢复后重算性质并将确认的筛选模板持久化至长期记忆。 |
+
+**技术栈**：Python 3.12 · LangGraph · FastMCP（stdio / Streamable HTTP）· RDKit · Qdrant + FastEmbed · PostgreSQL（Checkpointer / Store / Eval SQL）· Docker SDK Sandbox · FastAPI + SSE · Streamlit · Langfuse Cloud
+
+文档导航：[评测手册](docs/eval.md) · [评测报告](eval/report.md) · [lit-mcp 说明](docs/lit-mcp.md) · [chem-mcp 说明](docs/chem-mcp.md)
+
+---
+
+## 系统架构与状态流转
+
+### 服务拓扑与数据边界
+
+```mermaid
+flowchart LR
+    Browser["浏览器"] --> UI
+    subgraph Compose["Docker Compose 内网"]
+        UI["ui · Streamlit<br/>流式状态 / st.dataframe / 审批表单"] -->|"HTTP + SSE"| API["api · FastAPI + LangGraph<br/>编排 / 技能加载 / 沙盒调度"]
+        API -->|"长期 Streamable HTTP 会话"| Lit["lit-mcp<br/>文献 / 试验 / 说明书 / 混合检索"]
+        API -->|"长期 Streamable HTTP 会话"| Chem["chem-mcp<br/>RDKit 性质 / 筛选 / 类似物枚举"]
+        API -->|"检查点与长期记忆模板"| PG[("PostgreSQL 16")]
+        Lit -->|"Dense + BM25 + RRF"| QD[("Qdrant")]
+    end
+    Lit --> Sources["PubMed · ClinicalTrials.gov · openFDA"]
+    API -->|"Docker SDK (put/get_archive)"| Sandbox["一次性 Python 沙盒容器<br/>无网络 / 非 root / 512 MiB / 15s"]
+    API --> Models["OpenAI 兼容推理端点<br/>DeepSeek / Qwen"]
+    API -.-> Traces["Langfuse Cloud"]
+```
+
+- **双模 MCP 会话**：本地开发与离线评测通过 `stdio` 拉起子进程并显式注入回放环境变量；Compose 部署通过内网 `Streamable HTTP` 暴露 `lit-mcp` 与 `chem-mcp`（不映射宿主机端口），`api` 启动时通过 `client.session()` 建立长期有状态会话。
+- **最小权限数据卷隔离**：用户上传的原始 CSV 写入 `uploads_data`（`api` 读写、`chem-mcp` `:ro` 只读）；`chem-mcp` 的 `export_properties` 将派生描述符 CSV（`upload_derived_*`）写入独立的 `derived_data`（`chem-mcp` 读写、`api` `:ro` 只读）；`api` 通过 Docker archive API 将指定 CSV 传入一次性沙盒容器，并将产出的 PNG 图表持久化至 `artifacts_data`。
+
+### 多智能体编排与子图审批状态机
+
+```mermaid
+flowchart TD
+    Start["用户请求"] --> Planner["Planner<br/>按靶点召回筛选模板 + 生成结构化子任务计划"]
+    Planner -->|"Send 并行派发"| Lit["LitResearcher 子图<br/>lit-mcp 检索 + 摘要结构化抽取"]
+    Planner -->|"Send 并行派发 (最多 1 个)"| React
+    Planner -->|"无需工具子任务"| Reporter
+
+    subgraph Mol["MolAnalyst 子图"]
+        React["react"] -->|"工具调用"| Tools["tools (chem-mcp / run_python)"]
+        Tools --> React
+        React -->|"存在枚举类似物候选"| Approve["approve_analogs"]
+        React -->|"无审批项"| Finalize["finalize"]
+        Approve -->|"interrupt() 推送候选清单"| Paused["PostgreSQL 检查点挂起<br/>等待人工勾选 / 编辑 SMILES"]
+        Paused -->|"Command(resume=...) 回传确认 SMILES 与模板"| Approve
+        Approve -->|"RDKit 校验通过"| Recompute["recompute_approved<br/>重算性质与类药性过滤"]
+        Recompute --> Finalize
+    end
+
+    Lit --> Join{"所有已派发分支完成"}
+    Finalize --> Join
+    Join -->|"开启 AE 核查"| Review["ReviewAEEvidence<br/>跨分支证据去重 + 口径与 Wilson 区间核查"]
+    Join -->|"常规任务"| Critic["Critic<br/>子任务完整性 + 引用 ID 真实性核查"]
+    Review -->|"存在缺口 / 未解释冲突 / 登记表截断"| Retry["Send 重派待补检分支 (最多 2 轮)"]
+    Critic -->|"结果缺失 / 未核实引用"| Retry
+    Retry --> Lit
+    Retry --> React
+    Review -->|"核查通过或达回环上限"| Reporter["Reporter<br/>输出带出处报告与对比表 + 写入已确认模板"]
+    Critic -->|"核查通过或达回环上限"| Reporter
+```
+
+---
+
+## 核心技术亮点
+
+- **并行多智能体与上下文预算控制**：`Planner` 通过 `with_structured_output(method="function_calling")` 生成子任务并用 `Send` 并行派发独立分支；同时内置工具返回冗余字段裁剪、worker 结构化结论回传，以及超出 token 预算时按**完整工具调用轮次**切分的历史摘要压缩（保留全部原始引用 ID 与数据集 ID，避免产生悬空 `ToolMessage`）。
+- **临床安全性口径对齐与冲突核查**：ClinicalTrials.gov 登记表与 openFDA 说明书 HTML 分级表由确定性代码解析，PubMed 摘要由轻量模型抽取并强制校验原文逐字引句与数值（无法核实即丢弃）。仅在同一试验且药物、剂量、人群、严重程度分级、归因全部对齐时计算 Wilson 95% 置信区间判定真冲突；口径不同仅列明差异维度，避免假冲突误报。
+- **规则受限的分子改造与跨实例 HITL**：严禁模型手写 SMILES，统一由 RDKit 基于 5 条降 LogP 反应规则枚举并校验化学合法性。审批节点内聚在 `MolAnalyst` 子图中，基于 PostgreSQL 共享连接池持久化检查点，支持 API 容器重启或多实例负载均衡下的断点恢复，并将人工确认的“靶点 → Lipinski 阈值 + 检索词”存入 `AsyncPostgresStore` 跨会话精确召回。
+- **隔离沙盒与分类自愈**：每次 `run_python` 均创建一次性 Docker 容器（`network_mode="none"`、非 root `10001:10001`、1 核 CPU、512 MiB 内存且禁用额外 swap、`pids_limit=64`、`cap_drop=["ALL"]`、`no-new-privileges`、执行超时 15 秒）。代码异常回传精简 traceback 供模型最多 3 轮自动修复；超时与 `OOMKilled` 明确提示缩小计算规模而非原样盲目重试；非法 SMILES 在 `chem-mcp` 层逐条隔离。
+- **本地混合检索与重排**：基于 Qdrant 单集合同时存储 FastEmbed `bge-small-en-v1.5` 稠密向量与开启 IDF 修正的 `Qdrant/bm25` 稀疏向量，查询经药物别名扩展后以 `prefetch + RRF` 融合召回 Top-30，再由 CPU 端 Cross-Encoder 重排输出带精确引用 ID 的 Top-8 证据片段。
+- **开放标准 Agent Skills 按需加载**：将不良事件可比性核查（`ae-comparability`）与类药性筛选（`druglike-screening`）的操作规程及参考表编写为符合 [Agent Skills 规范](https://agentskills.io/specification) 的 `SKILL.md`。常驻系统提示词仅保留技能名与简介，按需调用 `load_skill` 与受路径边界保护的 `read_skill_file`，同一套技能可直接接入 Claude Code 或 Kiro。
+- **可复现录制回放与 SQL 评测闭环**：外部文献/试验/说明书 HTTP 响应支持 `live` / `record` / `replay` 三模式切换。评测结果写入 PostgreSQL 的 `eval` schema，通过手写 SQL（含 `LAG` 窗口函数与按用例自连接）直接生成跨配置汇总、按类别/失败类型分布、相邻轮次差值及带 Langfuse Trace 链接的回归清单。
+
+---
+
+## 快速开始（Docker Compose 一键部署）
+
+### 启动完整服务栈
+
+准备 Docker Engine（或 Docker Desktop）。在项目根目录复制 [.env.example](.env.example) 为 `.env`，填入 `LLM_API_KEY`，并确认 `LLM_BASE_URL`、`LLM_MODEL`（默认 `deepseek-v4-pro`）与 `LLM_CHEAP_MODEL`（默认 `deepseek-flash`）指向同一兼容端点。如需开启追踪，填入同一 Langfuse Cloud 项目的密钥与区域地址；仅在本地体验功能可设 `LANGFUSE_TRACING_ENABLED=false`。
+
+```sh
+cp .env.example .env
+# 编辑 .env 填入 LLM_API_KEY（及可选的 LANGFUSE_* / NCBI_API_KEY）
+
+docker build -t pharmaflow-sandbox:1 sandbox
+docker compose up --build
+```
+
+- 镜像构建阶段会自动安装锁定依赖并将 3 个 FastEmbed 模型预置到 `lit-mcp` 镜像内，容器启动无需再次联网下载模型。
+- `lit-mcp` 首次启动时会自动从随仓库提供的语料构建 Qdrant `kras_evidence` 索引；后续启动则直接执行语料 SHA-256、模型名称与点数的严格校验。
+- 6 个服务（`postgres`、`qdrant`、`lit-mcp`、`chem-mcp`、`api`、`ui`）全部健康后，打开浏览器访问 Streamlit 界面：`http://127.0.0.1:8501`（API 地址为 `http://127.0.0.1:8000`）。
+
+### 三大核心场景交互演示
+
+#### 演示证据检索
+
+> 核查 sotorasib 和 adagrasib 在 NSCLC 三期试验中 ≥3 级治疗相关不良事件的汇总。请在本地证据库查询 CodeBreaK 200 和 KRYSTAL-12 论文，并核对 KRYSTAL-12 登记表 NCT04685135 的严重事件汇总。分开列出两项试验的分子、分母、比例和出处，说明跨试验比较的局限。
+
+展开上方状态栏可实时查看 `Planner` 派发、`search_evidence` 与 `get_trial_adverse_events` 调用；最终回答以交互式 `st.dataframe` 渲染不良事件对比表，自动区分 ClinicalTrials.gov 全因严重事件与论文 CTCAE ≥3 级治疗相关口径，并注明非头对头试验仅作参考。
+
+#### 演示代码自愈与图表
+
+点击侧栏「新建会话」，上传仓库自带的 [data/candidates.csv](data/candidates.csv)（50 个 ChEMBL KRAS G12C 候选分子）：
+
+> 用默认 Lipinski 和 PAINS 条件筛选本轮上传的数据集，列出通过数。然后用 export_properties 导出性质，把派生数据集 ID 传给 run_python，按 QED 降序取前 10，画 MW–LogP 散点图，保存到 /work/output/mw-logp.png。
+
+执行详情会以表格展示筛选结果，答复下方内联渲染沙盒生成的散点图（刷新页面后仍可从会话历史按产物 UUID 读取）。如需观察自动自愈过程，可在提问中指定首次脚本读取大写列名 `data["QED"]`，Agent 捕获沙盒 `KeyError` traceback 后会自动修正为派生表中的小写列名 `qed` 并重新出图。
+
+#### 演示分子审批与恢复
+
+> 为示例高 LogP 母核 CC(C)(C)c1ccc(-c2ccc(CC)cc2)cc1 枚举最多 5 个 LogP 更低的类似物并排序。等我确认实际 SMILES 后再计算性质和类药性，给出前后对比。
+
+工作流会在 `MolAnalyst` 子图的 `approve_analogs` 节点暂停，界面上方用 `st.dataframe` 展示母核与候选类似物的描述符、ΔLogP、PAINS 警示及推荐标记。勾选任一候选并将其 SMILES 手动编辑为 `COc1ccc(-c2ccc(O)cc2)cc1`，按需展开并勾选「保存为筛选模板」（如将 KRAS G12C 的 `max_mw` 调为 `620`）后提交：系统随即恢复执行、校验编辑后的 SMILES 并输出改造前后性质对比表；在同一 `user_id` 下新建会话再次分析 KRAS G12C 时，Planner 会自动召回已保存的筛选阈值。
+
+#### 演示文献和分子并行分析
+
+> 请用 search_evidence 查 sotorasib 的肝毒性证据，给出英文片段、片段 ID 和原文链接。同时计算 CCO 和 CC(=O)O 的分子量与 TPSA，按输入顺序单列结果。
+
+按侧栏显示的会话 ID 在 Langfuse 中检索对应 Session Trace，可直观看到 `LitResearcher` 与 `MolAnalyst` 两个子图分支在时间轴上并行重叠执行（在一次真实 API 实测记录中两分支重叠 5.612 秒），全部完成后再汇聚进入 `Critic` 与 `Reporter`。
+
+---
+
+## 评测体系与实测结果
+
+所有正式任务评测均在 **30 条自建评测用例**（单工具 8、多跳 8、异常自愈 6、冲突核查 5、HITL 3）上执行，主模型与 Judge 为 `deepseek-v4-pro`，辅助抽取与历史摘要模型为 `deepseek-flash`，固定 `temperature=0`、关闭 thinking 模式，`lit-mcp` 全程使用本地 HTTP 录制回放，每次运行使用全新随机 `user_id` 命名空间隔离记忆。完整 SQL 报表与 Trace 链接见 [eval/report.md](eval/report.md)，详细实验过程见 [docs/eval.md](docs/eval.md)。
+
+### 架构与上下文工程消融对比（30 条自建评测，单次运行）
+
+首轮同口径下对四组预设配置各执行单次完整评测（用例摘要 `3a2c122f...`）：
+
+| 评测配置 | 任务成功率 | 工具选择准确率 | 参数合法率 | 技能选择准确率 | 平均输入 token | 平均耗时 (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `single-baseline`（单 Agent 基线） | 60.0% | 63.3% | 88.5% | 92.9% | 19,269.1 | 13,399.8 |
+| `multi-default`（多智能体 + 压缩 + 按需技能） | 63.3% | 93.3% | 89.7% | 92.9% | 16,686.3 | 18,221.9 |
+| `multi-no-compression`（关闭上下文压缩） | 66.7% | 93.3% | 89.7% | 92.9% | 25,840.1 | 19,155.8 |
+| `multi-skills-inline`（技能与参考全文常驻内联） | 56.7% | 86.7% | 82.8% | — | 26,212.2 | 20,791.9 |
+
+- **多智能体分工收益**：`multi-default` 的工具选择准确率较单 Agent 基线提升 **+30.0 pp**（93.3% vs 63.3%），且支持单 Agent 不具备的子图级 HITL 审批流。
+- **上下文压缩收益**：同时启用字段裁剪、结构化回传与历史摘要后，平均输入 token 较 `multi-no-compression` 降低 **35.4%**（16,686.3 vs 25,840.1）。
+- **技能按需加载收益**：将技能正文与参考文件改为全量常驻系统提示词后（`multi-skills-inline`），平均输入 token 增加 **57.1%**（26,212.2 vs 16,686.3），且长上下文干扰导致任务成功率降至 56.7%。
+
+### Bad Case 归因与迭代演进（30 条固定用例，每轮单次运行）
+
+从首轮结果盲抽 6 条样本人工复核，LLM-as-judge 与人工通过结论一致率为 **83.3%（5/6）**；针对唯一一例未披露 `truncated=true` 截断状态的误通过补强 Judge 细则后，锁定用例集不变（`cases_sha256: 7727f48f...`），仅围绕工具 Schema、汇总计数字段、子任务串并行边界与抽取提示词做两轮迭代：
+
+| 迭代轮次（`multi-default`） | 任务成功率 | 工具选择准确率 | 参数合法率 | 技能选择准确率 | 3 轮内自愈恢复率 | 平均 Judge (满分 3) | 平均输入 token | 平均耗时 (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 修订前基线（Round 2） | 70.0% (21/30) | 93.3% | 89.7% | 85.7% | 100.0% | 2.64 | 18,322.7 | 19,572.8 |
+| 第 1 轮归因修订（Round 3） | 73.3% (22/30) | 90.0% | 93.1% | 85.7% | 100.0% | 3.00 | 21,135.9 | 19,606.4 |
+| **第 2 轮归因修订（Round 4）** | **90.0% (27/30)** | **96.7%** | **96.6%** | **92.9%** | **100.0%** | **3.00** | **18,252.6** | **18,236.8** |
+
+- 最新一轮在相同 30 条用例上任务成功率提升 **+20.0 pp**（70.0% → 90.0%），其中 HITL 审批类通过 **3/3（100.0%）**，异常自愈类通过 **6/6（100.0%，3 条含预置报错脚本的用例均在 3 轮内自愈）**，多跳类通过 **7/8（87.5%）**，冲突核查类通过 **4/5（80.0%）**。
+- 在独立的 **6 组不良事件冲突核查标注样例**（真冲突、口径差异假冲突、证据缺失各 2 组）上，可比性分类准确率为 **6/6（100%）**。
+- 在本机 Docker Desktop 上顺序执行 5 次空脚本基准测试，一次性沙盒容器「创建 + 删除」合计耗时的中位数为 **15.1 ms**，六阶段全流程中位数为 **67.5 ms**。
+
+### 本地证据库检索评测（15 条标注查询）
+
+在 15 条配对标注查询上对比三种检索策略（复核标注后两轮运行逐条指标与 Top-8 排序完全一致）：
+
+| 检索方法 | 查询数 | Recall@8 | MRR |
+| --- | ---: | ---: | ---: |
+| Dense（`bge-small-en-v1.5`） | 15 | 0.6333 | 0.5217 |
+| Hybrid（Dense + `Qdrant/bm25` + RRF） | 15 | 0.8667 | 0.7083 |
+| **Hybrid + Cross-Encoder Rerank** | **15** | **0.8667** | **0.7778** |
+
+---
+
+## 项目目录结构
+
+```text
+PharmaFlow/
+├── agent/                  # LangGraph 编排核心：单/多智能体图、State、上下文压缩、技能注册、持久化与追踪
+│   └── evidence/           # 临床不良事件结构化抽取、登记表/说明书解析、口径对齐与 Wilson 区间核查
+├── mcp_servers/
+│   ├── lit/                # 文献/试验/说明书/混合检索 FastMCP 服务 + HTTP 录制回放层
+│   └── chem/               # RDKit 分子性质计算、Lipinski/PAINS 筛选、反应规则枚举与派生集导出
+├── rag/                    # 语料拉取切块、FastEmbed 模型预下载、Qdrant 混合索引构建与重排检索
+├── sandbox/                # 一次性受限 Python 沙盒镜像 (Dockerfile)、Docker SDK 执行器与图表产物管理
+├── skills/                 # 符合 Agent Skills 开放规范的领域技能 (ae-comparability / druglike-screening)
+├── api/                    # FastAPI 异步入口、会话级 Postgres 咨询锁、SSE 事件流与 CSV 上传校验
+├── ui/                     # Streamlit 前端：实时节点/工具状态、st.dataframe 表格解析与 HITL 审批表单
+├── eval/                   # 30 条任务评测集、15 条检索标注、6 组冲突样例、Judge、Postgres 建表与报告 SQL
+├── data/                   # ChEMBL KRAS G12C 候选分子集、HTTP 录制缓存与本地证据语料分块
+├── scripts/                # 模型结构化输出/温度兼容性探针、Docker 沙盒分段耗时基准脚本
+├── tests/                  # 分层测试：unit / integration (Postgres + Qdrant) / docker / e2e (Compose 冒烟)
+├── Dockerfile              # 多阶段应用镜像构建 (chem-mcp / lit-mcp / api / ui)
+└── docker-compose.yml      # 六服务本地一键编排配置
+```
+
+---
 
 ## 在本地运行
 
-在项目根目录安装依赖，启动 Postgres 和 Qdrant。使用仓库中的 `chunks.jsonl` 建好证据索引。API、CLI 和自愈评测使用本机 Docker daemon 执行脚本。
+### 本地开发环境启动
+
+使用 Python 3.12 与 `uv`。未配置 `CHEM_MCP_URL` / `LIT_MCP_URL` 时，`api` 默认通过 `stdio` 启动本地 MCP 子进程：
 
 ```sh
 uv sync --locked
 docker compose up -d --wait postgres qdrant
-uv run --locked --no-env-file python -m rag.download_models
-uv run --offline --locked --no-sync --no-env-file python -m rag.index
+uv run python -m rag.download_models
+uv run python -m rag.index --if-needed
 docker build -t pharmaflow-sandbox:1 sandbox
-```
 
-按 `.env.example` 配置模型和数据库。在两个终端分别启动 API 和 Streamlit。 [模型和评测设置](docs/eval.md)
+# 终端 1：启动多智能体 API
+AGENT_GRAPH_MODE=multi uv run uvicorn api.main:app
 
-```sh
-uv run uvicorn api.main:app
+# 终端 2：启动 Streamlit 前端
 uv run streamlit run ui/app.py
 ```
 
-每次 `run_python` 使用一个一次性容器，关闭网络，以非 root 用户运行。CPU 配额为 1 核，内存上限为 512 MiB，额外 swap 配额为 0，进程数上限为 64。启动后等待脚本最多 15 秒。CSV 通过 Docker archive API 传入 `/work/input/`，PNG 从 `/work/output/` 取回。每次最多 5 张图，单张最多 5 MiB，合计最多 10 MiB。成功取回的 PNG 存在本地 `data/artifacts/`，会话刷新时按 UUID 取图。
+### 代码检查、测试与评测命令
 
-容器可写层共享 Docker Desktop 的磁盘空间，单次脚本运行可能耗尽可用空间。产物大小限制在从容器取回 PNG 时生效。
-
-如果将 API 容器接入宿主机的 `/var/run/docker.sock`，API 将取得足以控制宿主机的 Docker 权限。这个部署方式仅用于本地演示。生产环境可采用 gVisor、Firecracker 或独立的托管沙盒服务。
-
-## 演示证据检索
-
-在聊天中发送下列问题。展开执行详情，查看 Agent 传给 `search_evidence` 的英文检索词和工具结果预览。用侧栏的会话 ID 请求 `GET /api/threads/{thread_id}`，可查看展开后的查询和完整证据片段。
-
-> 跨文献、试验和说明书查一下 sotorasib 的肝毒性证据。请附上你引用的英文原文片段、片段 ID 和原文链接。
-
-核对答复里的片段 ID 和链接与工具返回一致。演示时附上 dense、混合召回和混合召回加重排的 Recall@8 和 MRR。 [检索评测](docs/eval.md#task-7-检索评测)
-
-## 演示文献和分子并行分析
-
-CLI、API 和评测默认使用 `AGENT_GRAPH_MODE=single`。启动多智能体 API 时设为 `multi` 并填写 `LLM_CHEAP_MODEL`，然后在 Streamlit 新建会话。已有的 Postgres、Qdrant 证据索引和 Langfuse 配置继续使用。
+默认 `pytest` 会自动排除需要容器守护进程的 `docker` 与需要完整在线栈的 `e2e` 标记，单测与集成测试均使用假模型与录制回放数据，无需外部 API Key：
 
 ```sh
-LLM_CHEAP_MODEL=deepseek-flash AGENT_GRAPH_MODE=multi uv run --offline --locked --no-sync --no-env-file uvicorn api.main:app
-uv run --offline --locked --no-sync --no-env-file streamlit run ui/app.py
+# 静态检查与 Agent Skills 规范校验
+uv run ruff check .
+uv run ruff format --check .
+uv run skills-ref validate skills/ae-comparability
+uv run skills-ref validate skills/druglike-screening
+
+# 单元测试与 Postgres/Qdrant 集成测试
+PYTHON_DOTENV_DISABLED=1 uv run --no-env-file pytest tests/unit
+PYTHON_DOTENV_DISABLED=1 uv run --no-env-file pytest tests/integration
+
+# 沙盒容器安全隔离测试（断网、OOM、15s 超时、pids_limit、非 root）
+uv run --no-env-file pytest -m docker tests/docker
+
+# Compose 六服务栈端到端冒烟测试（含 HITL 暂停后重启 api 容器恢复验证）
+uv run --no-env-file pytest -m e2e tests/e2e
+
+# 运行正式评测与生成 SQL 评测报告
+uv run python -m eval.run --preset multi-default --tag dev-check
+uv run python -m eval.retrieval run
+uv run python -m eval.report --output eval/report.md
 ```
 
-> 请用 `search_evidence` 查 sotorasib 的肝毒性证据，给出英文片段、片段 ID 和原文链接。同时计算 `CCO` 和 `CC(=O)O` 的分子量及 TPSA，按输入顺序单列结果。
+### 在 Claude Code 或 Kiro 中复用技能与 MCP 服务
 
-聊天的执行详情显示子任务 ID 和工具调用，答复由 Reporter 流式输出。在 Langfuse 按侧栏的会话 ID 过滤 session，打开该轮 trace，核对 `LitResearcher` 和 `MolAnalyst` 的执行时间有重叠，并在两个分支之后看到 `Critic` 和 `Reporter`。 [追踪设置和评测命令](docs/eval.md#task-8-多智能体与上下文压缩)
-
-多智能体父图的 `step_count` 是本轮已回传的 worker ReAct 模型调用数，包含 Critic 重派，不含 Planner、Reporter 和摘要。每次派发的 worker 各自使用请求的 `max_steps`。后续轮次可以复用历史答复中已给出的派生数据集 ID。仅存在于分支工具结果里的 ID 随该轮分支记录归档。
-
-刷新时，历史接口从各轮已完成的父图检查点恢复工具记录和图表，按 Planner 的子任务顺序展示，每轮用户消息只出现一次。上一轮待执行或中途出错时，仍可看到该轮原始问题和已回传的工具结果。恢复执行后 Reporter 才会补上答复。Streamlit 重跑会再次读取历史接口，服务端在有历史分支时会扫描该会话的父图检查点，读取成本随会话长度增加。
-
-## Agent Skills
-
-`skills/ae-comparability/` 包含不良事件核查流程和 CTCAE 参考资料。`skills/druglike-screening/` 包含类药性筛选和派生数据分析流程。每个目录的 `SKILL.md` 定义技能名称、描述和操作说明。 [Agent Skills 规范](https://agentskills.io/specification)
-
-CLI、API 和评测默认使用 `AGENT_SKILLS_MODE=on_demand`。单 Agent 可加载两个技能，LitResearcher 加载不良事件核查技能，MolAnalyst 加载类药性筛选技能。需要对照常驻上下文的 token 开销时，使用 `AGENT_SKILLS_MODE=inline` 启动相同入口。此模式把说明和参考资料随系统提示词发送。可在 Langfuse 对照首次模型调用的 `context_estimated_input_tokens`，并在按需模式的 trace 中核对 `load_skill`、可选的 `read_skill_file` 和后续业务工具调用。
-
-### Claude Code 和 Kiro
-
-将 `skills/` 中的两个技能目录完整复制到项目的 `.claude/skills/` 或 `.kiro/skills/`。分别在项目根目录的 `.mcp.json` 或 `.kiro/settings/mcp.json` 配置下列两个 stdio 服务。把 `/path/to/PharmaFlow` 换成本地项目绝对路径。lit-mcp 使用本地回放、已建好的 Qdrant 索引和 FastEmbed 缓存。 [Claude Code Skills](https://code.claude.com/docs/en/skills) [Claude Code MCP](https://code.claude.com/docs/en/mcp) [Kiro Skills](https://kiro.dev/docs/skills/) [Kiro MCP](https://kiro.dev/docs/mcp/configuration/)
+仓库内的两个技能目录与两个 FastMCP 服务均与编排层解耦，可直接接入任意支持 [Agent Skills](https://agentskills.io/specification) 与 MCP 的客户端（将 `/path/to/PharmaFlow` 替换为本地绝对路径，复制 `skills/*` 至 `.claude/skills/` 或 `.kiro/skills/`）：
 
 ```json
 {
@@ -81,61 +268,32 @@ CLI、API 和评测默认使用 `AGENT_SKILLS_MODE=on_demand`。单 Agent 可加
     "chem-mcp": {
       "command": "uv",
       "args": ["--directory", "/path/to/PharmaFlow", "run", "--locked", "--no-env-file", "-m", "mcp_servers.chem.server"],
-      "env": {"FASTMCP_ENV_FILE": "/dev/null"}
+      "env": { "FASTMCP_ENV_FILE": "/dev/null" }
     }
   }
 }
 ```
 
-在客户端调用 `/druglike-screening`，然后要求用默认 Lipinski 和 PAINS 条件筛选 `candidates`。需要执行自定义统计或画图时，通过 PharmaFlow 使用 `run_python`。
+---
 
-Kiro IDE 端到端验收通过。激活 `druglike-screening` 后调用 `chem-mcp` 的 `filter_druglike`，按默认 Lipinski 和 PAINS 条件筛选 `candidates`，总数 50，通过 16，与 S02 一致。 [S02 验收用例](eval/cases/S02.yaml)
+## 关键设计取舍
 
-## 演示代码自愈与图表
+- **为什么用 MCP 且保持长期会话**：将文献检索与化学计算封装为独立 FastMCP 服务，使同一套工具可被 LangGraph、MCP Inspector 及第三方 IDE 直接复用。`langchain-mcp-adapters` 的 `get_tools()` 默认每次调用新建会话，在 `stdio` 模式下等同于每次重启子进程并重复加载 FastEmbed 模型（本地实测 `lit-mcp` 冷启动中位数 0.788 s），因此在应用生命周期内通过 `client.session()` 维持每个服务的单一长期会话。
+- **为什么拆分为多智能体并配合上下文压缩**：单 Agent 挂载全部跨领域工具时容易混淆工具边界（首轮 30 条评测工具选择准确率仅 63.3%）；拆分为按职责隔离工具集的 `LitResearcher` 与 `MolAnalyst` 后升至 93.3%，代价是平均端到端耗时由 13.4 s 增至 18.2 s。配合字段裁剪、子图结构化回传与按轮次摘要，在保持准确率的同时将平均输入 token 压降 35.4%。
+- **为什么 HITL 用动态 `interrupt()` 且放在 `MolAnalyst` 子图内**：静态断点仅适用于调试，节点内 `interrupt()` 可按是否存在改造候选动态触发（中断前保持零副作用以支持节点重跑幂等）。若将审批作为父图下游独立节点，`LitResearcher` 完成后会提前触发一次 `Critic`，审批恢复后又重复触发；将其内聚进 `MolAnalyst` 子图后，父图在所有并行分支真正完结后才执行一次核查，且恢复时无需重跑前序枚举与模型排序。恢复载荷传回人工最终确认的 SMILES 列表而非候选序号，防止重跑顺序变化导致批错分子。
+- **为什么统一用 PostgreSQL 并开启严格反序列化**：API 多 worker 或容器重启后，审批恢复请求可能落到新实例上，SQLite 既不支持并发写也无法跨实例共享状态；PostgreSQL 同时承载会话检查点、咨询锁、长期记忆 `Store` 与 `eval` 结果表。同时开启 `LANGGRAPH_STRICT_MSGPACK=true` 并在 State 中使用强类型 Pydantic 标注，阻止反序列化任意 Python 对象带来的代码执行风险。
+- **为什么关闭 DeepSeek 的 thinking 模式**：推理模式默认不接受强制 `tool_choice`（导致 `with_structured_output(method="function_calling")` 直接返回 400）、忽略 `temperature=0` 采样固定，且多轮工具调用漏传 `reasoning_content` 即报错。本项目以确定性工具编排与严格结构化输出为核心，显式传入 `extra_body={"thinking": {"type": "disabled"}}` 更稳定可控。
+- **为什么将领域规程拆为按需加载的 Agent Skills**：将口径核查与分子筛选的长篇操作说明从常驻系统提示词移入 `SKILL.md` 后，按需加载较全量内联减少约 36% 的输入 token（内联较按需高出 57.1%），同时保持“确定性计算与置信区间逻辑留在 Python 代码、工具调用顺序与结果解释留在技能文档”的清晰职责边界。
+- **为什么禁止模型手写 SMILES 并区分错误类型自愈**：LLM 直接生成的 SMILES 常存在价态非法或化学结构不合理问题，改为 RDKit 规则枚举 + 模型排序解释，批量分子全程传递数据集 ID。遇到异常时按根因分流：非法 SMILES 是数据问题，由工具逐条标记；脚本报错用 traceback 修复；超时与 OOM 属于规模问题，提示降维抽样而非原样重试。
+- **为什么用录制回放配合数据库 SQL 做评测**：外部接口数据会随时间变动（例如新发表文献或登记表更新），HTTP 录制回放可锁定外部输入，确保指标变化严格归因于代码或提示词改动；将每次运行写入关系表并用 SQL 做窗口差值与回归自连接，比解析散落日志文件更可靠，同时结合 Langfuse Cloud 查看单条 Trace 明细而无需本地维护 6 容器自托管追踪栈。
 
-在 Streamlit 侧栏上传 `data/candidates.csv`，发送下面的演示消息。给定起始脚本里的大写 `QED` 列用于触发 `KeyError`，派生 CSV 提供的是小写 `qed`。
+---
 
-> 按 QED 降序取前 10，列出分子名称与 QED，并画前 10 的 MW–LogP 散点图。先用 export_properties 处理本轮上传的 CSV。首次执行请使用下面的脚本，只替换 DERIVED 为派生数据集 ID，并把该 ID 放入 dataset_ids。看到执行错误后，自行修正脚本，打印前 10，保存散点图为 /work/output/mw-logp.png。
+## 安全边界与已知局限
 
-```python
-import pandas as pd
-
-data = pd.read_csv("/work/input/DERIVED.csv")
-print(data["QED"].nlargest(10))
-```
-
-展开聊天里的执行详情查看首次代码、traceback 和修正版。最终图表显示在答复内，刷新同一个会话仍可查看。
-
-## 验收与计时
-
-`pytest` 默认排除带 `docker` 标记的测试。显式传入 `-m docker` 运行容器测试。集成测试使用已启动的 Postgres、构建好的 Qdrant 索引和 FastEmbed 缓存。
-
-```sh
-uv run --no-sync --no-env-file pytest tests/unit
-uv run --no-sync --no-env-file pytest tests/integration
-uv run --no-sync --no-env-file pytest -m docker tests/docker
-```
-
-启动 Docker Desktop 后，在项目根目录运行下面的命令。脚本顺序执行 5 次空脚本，逐次报告创建、删除及六阶段合计耗时，再输出创建与删除之和、六阶段合计的中位数。
-
-```sh
-uv run --no-sync --no-env-file python -m scripts.benchmark_sandbox
-```
-
-### Docker Desktop 实测
-
-使用已构建的 `pharmaflow-sandbox:1` 镜像顺序运行 5 次空脚本 `pass`。
-
-| 样本 | 创建 (ms) | 删除 (ms) | 创建＋删除 (ms) | 六阶段合计 (ms) |
-| ---: | ---: | ---: | ---: | ---: |
-| 1 | 19.8 | 3.7 | 23.5 | 77.7 |
-| 2 | 10.3 | 3.3 | 13.6 | 62.1 |
-| 3 | 11.7 | 3.3 | 15.0 | 67.5 |
-| 4 | 22.1 | 3.2 | 25.3 | 82.6 |
-| 5 | 11.9 | 3.2 | 15.1 | 63.0 |
-
-五次采样的创建与删除合计中位数为 **15.1 ms**，六阶段合计中位数为 **67.5 ms**。
-
-开发期一轮自愈评测中，3 条用例共执行 4 次修正，修正阶段平均耗时 **7.583 s**。用五次空脚本采样的中位数粗估，4 次创建与删除共约 60.4 ms，占修正阶段总耗时 22.749 s 的 **0.27%**。实际占比以及模型调用、脚本执行和检查点分别用了多久，需要在同一轮评测中采集分段数据。 [开发期自愈评测](docs/eval.md#修正规则后的开发期自愈复跑)
-
-已有评测库的迁移和独立自愈评测命令见评测手册。 [Task 6 自愈评测](docs/eval.md#task-6-自愈评测)
+- **Docker Socket 挂载风险与生产替代方案**：在本地 Compose 演示中，`api` 容器通过挂载宿主机 `/var/run/docker.sock` 创建一次性沙盒容器，这在权限模型上等同于向 `api` 授予宿主机 root 等级控制权，且普通 Docker 容器仍与宿主机共享内核。**该配置仅限本地受控环境演示使用**；生产环境应替换为 **gVisor（`runsc`）**、**Firecracker 微虚拟机**，或接入 **E2B** 等独立隔离的远程托管沙盒服务。
+- **沙盒磁盘配额限制**：一次性沙盒容器的可写层共享宿主机 Docker 磁盘空间，恶意或失控脚本仍可能在 15 秒窗口内写满临时文件；输出归档大小与 PNG 格式限制在执行结束取回产物时生效。
+- **医学证据比较与抽取边界**：sotorasib（CodeBreaK 200）与 adagrasib（KRYSTAL-12）缺乏头对头随机对照试验，跨试验不良事件对比表仅作并列证据参考，不能直接外推相对安全性优劣；计算化学描述符亦不等同于体内药代动力学或临床活性。此外，严格的原文逐字引句核验在面对高度缩写或跨句指代的摘要时可能保守丢弃记录（例如留出集 `PMID:36546651` 首次抽取保留 0 条）。
+- **评测采样波动与判分偏好**：受限于推理成本，30 条全量对比实验采用 `temperature=0` 单次运行，API 后端的非确定性与 LLM-as-judge 与主模型同源带来的偏好仍可能引入小幅波动；检索评测的 Recall@8 与 MRR 基于人工翻译的英文检索词和候选池标注计算。
+- **长会话历史重建开销**：Streamlit 页面刷新时，多智能体模式需扫描该会话已完成轮次的父图检查点以按子任务顺序还原工具调用与图表记录（见 [api/history.py](api/history.py)），读取耗时随单会话轮次增长线性增加。
+- **当前剩余 Bad Case**：在最新一轮 30 条评测（27/30 通过）中，剩余 3 例未通过分别为 `C02`（Planner 未置位结构化 `ae_query`）、`M06`（首次 `search_evidence` 查询词仅写论文全称而漏带试验代号 `CodeBreaK`）和 `S01`（`Reporter` 汇总单分子结果时省略了输入 SMILES 原文标识）；另有 `H03` 任务通过但修复预置报错脚本时跳过了 `load_skill` 调用（逐例分析见 [docs/eval.md](docs/eval.md#task-12-对比实验与-bad-case-迭代记录)）。

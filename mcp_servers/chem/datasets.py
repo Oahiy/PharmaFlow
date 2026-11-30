@@ -10,10 +10,20 @@ from uuid import uuid4
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 UPLOAD_PREFIX = "upload_"
+DERIVED_PREFIX = "upload_derived_"
 
 
 def upload_directory() -> Path:
     return (PROJECT_ROOT / os.environ.get("UPLOAD_DIR", "data/uploads")).resolve()
+
+
+def derived_directory() -> Path:
+    directory = os.getenv("DERIVED_DIR")
+    return (
+        upload_directory()
+        if directory is None
+        else (PROJECT_ROOT / directory).resolve()
+    )
 
 
 def dataset_path(directory: Path, dataset_id: str) -> Path:
@@ -29,14 +39,19 @@ def dataset_path(directory: Path, dataset_id: str) -> Path:
 def resolve_dataset(
     dataset_id: str, data_directory: Path = PROJECT_ROOT / "data"
 ) -> Path:
-    directory = (
-        upload_directory() if dataset_id.startswith(UPLOAD_PREFIX) else data_directory
-    )
+    if dataset_id.startswith(DERIVED_PREFIX):
+        directory = derived_directory()
+    elif dataset_id.startswith(UPLOAD_PREFIX):
+        directory = upload_directory()
+    else:
+        directory = data_directory
     return dataset_path(directory, dataset_id)
 
 
-def publish_dataset(directory: Path, payload: bytes) -> str:
-    dataset_id = f"{UPLOAD_PREFIX}{uuid4().hex}"
+def publish_dataset(
+    directory: Path, payload: bytes, *, prefix: str = UPLOAD_PREFIX
+) -> str:
+    dataset_id = f"{prefix}{uuid4().hex}"
     directory.mkdir(parents=True, exist_ok=True)
     target = dataset_path(directory, dataset_id)
     with NamedTemporaryFile(dir=directory) as staging:

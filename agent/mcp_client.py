@@ -1,4 +1,4 @@
-"""Keep the two stdio MCP sessions open for the lifetime of the agent."""
+"""Keep both MCP sessions open for the lifetime of the agent."""
 
 import os
 import sys
@@ -7,12 +7,13 @@ from contextlib import asynccontextmanager
 
 from langchain_core.tools import BaseTool
 from langchain_mcp_adapters.client import MultiServerMCPClient
+from langchain_mcp_adapters.sessions import Connection
 from langchain_mcp_adapters.tools import load_mcp_tools
 
-from mcp_servers.chem.datasets import upload_directory
+from mcp_servers.chem.datasets import derived_directory, upload_directory
 from mcp_servers.lit.config import DEFAULT_LIT_MODE
 
-from .config import PROJECT_ROOT
+from .config import PROJECT_ROOT, MCPSettings
 
 MCP_SERVER = "mcp_server"
 MCP_LIT_MODE = "lit_mcp_mode"
@@ -32,33 +33,48 @@ def lit_env_from_process() -> dict[str, str]:
     }
 
 
-@asynccontextmanager
-async def open_mcp_tools(
-    *, lit_env: Mapping[str, str]
-) -> AsyncIterator[list[BaseTool]]:
+def _stdio_connections(lit_env: Mapping[str, str]) -> dict[str, Connection]:
     stdio_env = {
         "PATH": os.pathsep.join(os.get_exec_path()),
         "PYTHONPATH": str(PROJECT_ROOT),
         "FASTMCP_ENV_FILE": os.devnull,
     }
-    client = MultiServerMCPClient(
-        {
-            "chem": {
-                "transport": "stdio",
-                "command": sys.executable,
-                "args": ["-m", "mcp_servers.chem.server"],
-                "cwd": str(PROJECT_ROOT),
-                "env": {**stdio_env, "UPLOAD_DIR": str(upload_directory())},
+    return {
+        "chem": {
+            "transport": "stdio",
+            "command": sys.executable,
+            "args": ["-m", "mcp_servers.chem.server"],
+            "cwd": str(PROJECT_ROOT),
+            "env": {
+                **stdio_env,
+                "UPLOAD_DIR": str(upload_directory()),
+                "DERIVED_DIR": str(derived_directory()),
             },
-            "lit": {
-                "transport": "stdio",
-                "command": sys.executable,
-                "args": ["-m", "mcp_servers.lit.server"],
-                "cwd": str(PROJECT_ROOT),
-                "env": {**stdio_env, **lit_env},
-            },
+        },
+        "lit": {
+            "transport": "stdio",
+            "command": sys.executable,
+            "args": ["-m", "mcp_servers.lit.server"],
+            "cwd": str(PROJECT_ROOT),
+            "env": {**stdio_env, **lit_env},
+        },
+    }
+
+
+@asynccontextmanager
+async def open_mcp_tools(
+    *, lit_env: Mapping[str, str], force_stdio: bool = False
+) -> AsyncIterator[list[BaseTool]]:
+    settings = MCPSettings() if force_stdio else MCPSettings.from_env()
+    if settings.chem_url is None:
+        connections = _stdio_connections(lit_env)
+    else:
+        assert settings.lit_url is not None
+        connections = {
+            "chem": {"transport": "streamable_http", "url": str(settings.chem_url)},
+            "lit": {"transport": "streamable_http", "url": str(settings.lit_url)},
         }
-    )
+    client = MultiServerMCPClient(connections)
     async with (
         client.session("chem") as chem_session,
         client.session("lit") as lit_session,

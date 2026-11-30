@@ -46,6 +46,8 @@ async def test_runner_records_two_cases_and_isolates_checkpoints(
     # The ready-to-run suite must use its explicit recordings even with a live API environment.
     monkeypatch.setenv("LIT_MCP_MODE", "live")
     monkeypatch.setenv("LIT_MCP_RECORDINGS_DIR", str(tmp_path / "wrong-path"))
+    monkeypatch.setenv("CHEM_MCP_URL", "http://127.0.0.1:1/mcp")
+    monkeypatch.setenv("LIT_MCP_URL", "http://127.0.0.1:1/mcp")
     for case_id in ("E03", "S01"):
         shutil.copyfile(
             CASE_DIRECTORY / f"{case_id}.yaml", tmp_path / f"{case_id}.yaml"

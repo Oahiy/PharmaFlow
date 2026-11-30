@@ -15,6 +15,7 @@ dependencies = [
     "langfuse",
     "langgraph",
     "langgraph-checkpoint-postgres",
+    "markdown-it-py>=4.3.0",
     "matplotlib",
     "mcp<2",
     "openai>=3.57.0",
@@ -44,10 +45,13 @@ dev = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
-addopts = "-m 'not docker'"
+addopts = "-m 'not docker and not e2e'"
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-markers = ["docker: requires a Docker daemon and the built sandbox image"]
+markers = [
+    "docker: requires a Docker daemon and the built sandbox image",
+    "e2e: exercises the running Docker Compose stack with its configured model",
+]
 
 [tool.ruff]
 target-version = "py312"

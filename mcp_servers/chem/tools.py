@@ -17,11 +17,12 @@ from rdkit.Chem import (
 from rdkit.Chem.FilterCatalog import FilterCatalog, FilterCatalogParams
 
 from .datasets import (
+    DERIVED_PREFIX,
     PROJECT_ROOT,
+    derived_directory,
     publish_dataset,
     read_dataset_csv,
     resolve_dataset,
-    upload_directory,
 )
 from .models import (
     AnalogCandidate,
@@ -236,7 +237,11 @@ def export_properties(request: ExportPropertiesInput) -> ExportPropertiesResult:
             writer.writerow({**row, **values})
         row_count = len(rows) - len(invalid_rows)
         dataset_id = (
-            publish_dataset(upload_directory(), output.getvalue().encode("utf-8"))
+            publish_dataset(
+                derived_directory(),
+                output.getvalue().encode("utf-8"),
+                prefix=DERIVED_PREFIX,
+            )
             if row_count
             else None
         )

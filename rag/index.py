@@ -85,6 +85,7 @@ def build_index(
     cache_path: Path,
     *,
     collection_name: str = COLLECTION_NAME,
+    replace_existing: bool = True,
 ) -> IndexMetadata:
     chunks = parse_chunks(corpus)
     texts = [chunk.text for chunk in chunks]
@@ -110,7 +111,7 @@ def build_index(
         )
     ]
 
-    if client.collection_exists(collection_name):
+    if replace_existing and client.collection_exists(collection_name):
         client.delete_collection(collection_name)
     client.create_collection(
         collection_name,
@@ -130,11 +131,20 @@ def build_index(
 
 
 def main() -> None:
-    argparse.ArgumentParser(description=__doc__).parse_args()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--if-needed", action="store_true", help="Verify an existing index in place."
+    )
+    args = parser.parse_args()
     settings = RagSettings.from_env()
     corpus = CHUNKS_PATH.read_bytes()
     with closing(QdrantClient(url=str(settings.qdrant_url))) as client:
-        metadata = build_index(client, corpus, settings.cache_path)
+        if args.if_needed and client.collection_exists(COLLECTION_NAME):
+            metadata = verify_index(client, sha256(corpus).hexdigest())
+        else:
+            metadata = build_index(
+                client, corpus, settings.cache_path, replace_existing=not args.if_needed
+            )
     print(metadata.model_dump_json(indent=2))
 
 

@@ -446,7 +446,7 @@ async def run_suite(
         async with pool.connection() as conn:
             await setup_schema(conn)
         model_error = None
-        async with open_mcp_tools(lit_env=lit_env) as tools:
+        async with open_mcp_tools(lit_env=lit_env, force_stdio=True) as tools:
             agent_tools = [*tools, create_run_python_tool()]
             config = run_config(
                 settings=settings,

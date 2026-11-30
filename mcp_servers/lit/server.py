@@ -1,4 +1,4 @@
-"""Expose the lit-mcp tools over stdio."""
+"""Expose the lit-mcp tools over stdio or Streamable HTTP."""
 
 import asyncio
 import logging
@@ -14,10 +14,13 @@ os.environ.setdefault("FASTMCP_ENV_FILE", os.devnull)
 
 import httpx
 from fastmcp import Context, FastMCP
+from starlette.requests import Request
+from starlette.responses import JSONResponse
 
 from rag.config import CHUNKS_PATH, RagSettings
 from rag.retrieval import Retriever, load_retriever
 
+from ..transport import run_server
 from . import labels, pubmed, trials
 from .config import LitSettings
 from .http import open_http
@@ -82,6 +85,11 @@ def create_server(
     mcp.tool(get_trial_adverse_events)
     mcp.tool(get_label_section)
     mcp.tool(search_evidence)
+
+    @mcp.custom_route("/health", methods=["GET"], include_in_schema=False)
+    async def health(request: Request) -> JSONResponse:
+        return JSONResponse({"status": "ok"})
+
     return mcp
 
 
@@ -187,4 +195,4 @@ mcp = create_server()
 if __name__ == "__main__":
     logging.basicConfig(format="%(message)s")
     _logger.setLevel(logging.INFO)
-    mcp.run(transport="stdio", show_banner=False)
+    run_server(mcp)

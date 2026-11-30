@@ -2,13 +2,24 @@
 
 import json
 import os
+import sys
+from pathlib import Path
 from typing import Literal
 from uuid import UUID
 
 import httpx
 import streamlit as st
 from httpx_sse import SSEError, connect_sse
+from langchain_core.messages import AIMessage
 from streamlit.delta_generator import DeltaGenerator
+
+# The Streamlit console script adds ui/ to sys.path. The app also shares models
+# from the project root when launched directly through that entry point.
+project_root = str(Path(__file__).resolve().parents[1])
+if project_root not in sys.path:
+    sys.path.insert(0, project_root)
+
+from ui.tables import approval_table, chemistry_table, markdown_parts
 
 API_BASE_URL = os.getenv("API_BASE_URL", "http://127.0.0.1:8000")
 RUN_PYTHON = "run_python"
@@ -117,6 +128,15 @@ def show_python_result(
             st.image(response.content, caption=file["filename"])
 
 
+def show_reply(content: str | list[str | dict]) -> None:
+    text = content if isinstance(content, str) else AIMessage(content=content).text
+    for part in markdown_parts(text):
+        if isinstance(part, str):
+            st.markdown(part)
+        else:
+            st.dataframe(part, width="stretch", hide_index=True)
+
+
 def show_run(
     client: httpx.Client,
     action: Literal["runs", "resume"],
@@ -160,13 +180,19 @@ def show_run(
                             else:
                                 status.json(data["args"])
                         case "tool_result":
+                            name = data["tool_name"]
                             output = data["output"]
-                            status.write(
-                                f"{data['tool_name']} · {data['status']}{subtask}"
-                            )
-                            if data["tool_name"] == RUN_PYTHON:
+                            status.write(f"{name} · {data['status']}{subtask}")
+                            if name == RUN_PYTHON:
                                 show_python_result(
                                     client, status, charts, output, data.get("files")
+                                )
+                            elif (
+                                data["status"] == "success"
+                                and (table := chemistry_table(name, output)) is not None
+                            ):
+                                status.dataframe(
+                                    table, width="stretch", hide_index=True
                                 )
                             else:
                                 summary = (
@@ -177,7 +203,8 @@ def show_run(
                             text += data["content"]
                             answer.markdown(text)
                         case "done":
-                            answer.markdown(data["final_response"])
+                            with answer.container():
+                                show_reply(data["final_response"])
                             status.update(
                                 label="执行完成", state="complete", expanded=False
                             )
@@ -212,13 +239,7 @@ def show_approval(client: httpx.Client, pending: dict) -> None:
     proposal = pending["proposal"]
     key = f"approval_{st.session_state.thread_id}_{pending['interrupt_id']}"
     st.subheader("分子改造审批")
-    parent = proposal["parent"]
-    st.caption("母核")
-    st.code(parent["smiles"], language=None)
-    st.write(
-        f"MW {parent['mw']:.2f} Da · LogP {parent['logp']:.3f} · TPSA {parent['tpsa']:.2f} Å² · "
-        f"HBD {parent['hbd']} · HBA {parent['hba']} · QED {parent['qed']:.3f}"
-    )
+    st.dataframe(approval_table(proposal), width="stretch", hide_index=True)
     if proposal["rationale"] is not None:
         st.caption("模型排序说明")
         st.markdown(proposal["rationale"])
@@ -314,14 +335,16 @@ def render_history(client: httpx.Client, messages: list[dict], pending: bool) ->
             st.chat_message("user").write(message["content"])
         elif role == "ai":
             if not (message["tool_calls"] or message["invalid_tool_calls"]):
-                st.chat_message("assistant").write(message["content"])
+                with st.chat_message("assistant"):
+                    show_reply(message["content"])
             for call in message["tool_calls"]:
                 match call:
                     case {"name": "run_python", "args": args}:
                         with st.chat_message("assistant"):
                             show_python_code(st.expander("沙盒代码"), args)
         elif role == "tool":
-            if message.get("name") == RUN_PYTHON:
+            name = message.get("name")
+            if name == RUN_PYTHON:
                 with st.chat_message("assistant"):
                     failed = message["status"] == "error"
                     label = "沙盒执行失败" if failed else "沙盒执行完成"
@@ -331,6 +354,16 @@ def render_history(client: httpx.Client, messages: list[dict], pending: bool) ->
                         st.container(),
                         message["content"],
                         message.get("files"),
+                    )
+                continue
+            if (
+                name is not None
+                and message["status"] == "success"
+                and (table := chemistry_table(name, message["content"])) is not None
+            ):
+                with st.chat_message("assistant"):
+                    st.expander(f"{name} · 工具结果").dataframe(
+                        table, width="stretch", hide_index=True
                     )
                 continue
             # A capped turn ends with the graph's explanatory ToolMessage.

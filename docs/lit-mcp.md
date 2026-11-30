@@ -1,6 +1,6 @@
 # lit-mcp 本地录制与回放
 
-准备 FastEmbed 缓存和 `kras_evidence` 索引后，从项目根目录启动 stdio 服务。测试和演示使用已录制的数据。 [本地准备命令](../README.md#在本地运行)
+准备 FastEmbed 缓存和 `kras_evidence` 索引后，从项目根目录启动 stdio 服务。下面的本地示例使用已录制的数据。 [本地准备命令](../README.md#在本地运行)
 
 ```sh
 FASTMCP_ENV_FILE=/dev/null LIT_MCP_MODE=replay \
@@ -9,6 +9,8 @@ FASTMCP_ENV_FILE=/dev/null LIT_MCP_MODE=replay \
 ```
 
 stdio 客户端启动子进程时，在 `env` 中显式传入配置。服务在启动时读取环境变量，四个上游工具共享一个 `httpx.AsyncClient`。检索工具共享 Qdrant 客户端及模型，退出时关闭客户端。
+
+使用 `--transport streamable-http --port 8002` 可在本机启动 HTTP 服务，端点为 `http://127.0.0.1:8002/mcp`。模型加载和索引校验完成后，`GET /health` 返回成功。Compose 通过内网使用 live 模式，评测始终运行独立的 replay stdio 子进程。 [部署配置](../docker-compose.yml)
 
 | 配置 | 默认值 | 用途 |
 |---|---|---|

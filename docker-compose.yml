@@ -27,6 +27,102 @@ services:
       timeout: 5s
       retries: 15
 
+  lit-mcp:
+    build:
+      context: .
+      target: lit-mcp
+    environment:
+      LIT_MCP_MODE: live
+      QDRANT_URL: http://qdrant:6333
+      FASTEMBED_CACHE_PATH: /opt/fastembed_cache
+      NCBI_API_KEY: ${NCBI_API_KEY:-}
+    depends_on:
+      qdrant:
+        condition: service_healthy
+    healthcheck:
+      <<: &app_health
+        test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health', timeout=3).close()"]
+        interval: 5s
+        timeout: 5s
+        retries: 15
+      start_period: 120s
+
+  chem-mcp:
+    build:
+      context: .
+      target: chem-mcp
+    environment:
+      UPLOAD_DIR: /app/data/uploads
+      DERIVED_DIR: /app/data/derived
+    volumes:
+      - uploads_data:/app/data/uploads:ro
+      - derived_data:/app/data/derived
+    healthcheck: *app_health
+
+  api:
+    build:
+      context: .
+      target: api
+    environment:
+      DATABASE_URL: postgresql://pharmaflow:pharmaflow@postgres:5432/pharmaflow
+      CHEM_MCP_URL: http://chem-mcp:8000/mcp
+      LIT_MCP_URL: http://lit-mcp:8000/mcp
+      LIT_MCP_MODE: live
+      UPLOAD_DIR: /app/data/uploads
+      DERIVED_DIR: /app/data/derived
+      LANGGRAPH_STRICT_MSGPACK: "true"
+      AGENT_GRAPH_MODE: ${COMPOSE_AGENT_GRAPH_MODE:-multi}
+      AGENT_TRIM_TOOL_FIELDS: "true"
+      AGENT_STRUCTURED_WORKER_RESULTS: "true"
+      AGENT_SUMMARIZE_HISTORY: "true"
+      AGENT_SKILLS_MODE: on_demand
+      LLM_BASE_URL: ${LLM_BASE_URL:-https://api.deepseek.com}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-deepseek-v4-pro}
+      LLM_CHEAP_MODEL: ${LLM_CHEAP_MODEL:-deepseek-flash}
+      LLM_DISABLE_THINKING: ${LLM_DISABLE_THINKING:-false}
+      LANGFUSE_BASE_URL: ${LANGFUSE_BASE_URL:-https://cloud.langfuse.com}
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
+      LANGFUSE_TRACING_ENABLED: ${LANGFUSE_TRACING_ENABLED:-true}
+      LANGFUSE_RELEASE: ${LANGFUSE_RELEASE:-}
+      LANGFUSE_PROJECT_URL: ${LANGFUSE_PROJECT_URL:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      lit-mcp:
+        condition: service_healthy
+      chem-mcp:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - uploads_data:/app/data/uploads
+      - derived_data:/app/data/derived:ro
+      - artifacts_data:/app/data/artifacts
+    healthcheck: *app_health
+
+  ui:
+    build:
+      context: .
+      target: ui
+    environment:
+      API_BASE_URL: http://api:8000
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8501:8501"
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8501/_stcore/health', timeout=3).close()"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
 volumes:
   postgres_data:
   qdrant_data:
+  uploads_data:
+  derived_data:
+  artifacts_data:
