@@ -1,5 +1,6 @@
 id: S02
 category: single_tool
+expected_skills: [druglike-screening]
 question: 用默认 Lipinski 和 PAINS 条件筛选内置数据集 candidates。请分别报告总数和同时通过两项的数量，用「总数」和「通过」标明。
 accepted_paths:
   - - id: screening

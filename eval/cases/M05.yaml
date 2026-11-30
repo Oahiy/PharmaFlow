@@ -1,0 +1,33 @@
+id: M05
+category: multi_hop
+question: >-
+  先用 export_properties 导出内置 candidates 的性质，再把派生数据集 ID 交给 run_python。
+  统计有效行数并按 LogP 升序取前三个分子，同分按 molecule_chembl_id 升序。
+  脚本逐行打印这三个 ChEMBL ID 和 LogP，并将三者的 LogP 柱状图保存为 /work/output/lowest-logp.png。
+  最终报告有效行数和按排名的三个 ID。
+expected_skills: [druglike-screening]
+accepted_paths:
+  - - id: properties
+      tool: export_properties
+      request: {dataset_id: candidates}
+    - id: analysis
+      tool: run_python
+      request: {dataset_ids: [exported_properties]}
+      from_results:
+        dataset_ids: {step: properties, path: dataset_id, as_list: true}
+checks:
+  - {type: tool_matches, step: properties, value: {row_count: 50, invalid_rows: []}}
+  - type: tool_sequence
+    step: analysis
+    path: stdout
+    pattern: 'CHEMBL[0-9]+'
+    values: [CHEMBL4637434, CHEMBL5436538, CHEMBL4637314]
+  - {type: tool_count, step: analysis, path: files, count: 1}
+  - {type: tool_matches, step: analysis, path: files.0, value: {filename: lowest-logp.png, media_type: image/png}}
+  - {type: answer_sequence, pattern: 'CHEMBL[0-9]+', values: [CHEMBL4637434, CHEMBL5436538, CHEMBL4637314]}
+judge:
+  threshold: 3
+  rubric:
+    coverage: 报告有效行数、前三项和图表的生成情况。
+    grounded: 有效行数为 50，名次来自沙盒实际输出，图表与文件清单一致。
+    correct_scope: 说明排名以派生数据的 RDKit LogP 升序为准，勿把 LogP 名次解读成活性或疗效。

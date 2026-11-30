@@ -10,7 +10,7 @@ description: 对候选分子计算 RDKit 性质并按 Lipinski 和 PAINS 筛选�
 ## 选择确定性工具
 
 - 用 `compute_properties` 计算分子量 MW、辛醇/水分配系数的对数 LogP、氢键供体数 HBD、氢键受体数 HBA、拓扑极性表面积 TPSA 和 QED。QED 是取值 0–1 的综合类药性评分，汇总多项分子性质的适宜程度，用于候选排序和描述。 [RDKit QED 文档](https://www.rdkit.org/docs/source/rdkit.Chem.QED.html)
-- 用 `filter_druglike` 执行 Lipinski 与 PAINS 筛选。Lipinski 默认 MW ≤ 500 Da、LogP ≤ 5、HBD ≤ 5、HBA ≤ 10，`max_violations` 默认为 0。省略 `thresholds` 即使用默认条件，同一份数据和条件只调用一次。PAINS 是 RDKit FilterCatalog 匹配到的潜在测定干扰结构警示，命中项由 `pains_alerts` 给出。`passes_filter` 为真需要同时满足 Lipinski 条件及零 PAINS 命中。报告总数与通过数时，使用返回的总行数及 `passes_filter` 为真的行数。 [RDKit 筛选说明](https://www.rdkit.org/docs/GettingStartedInPython.html)
+- 用 `filter_druglike` 执行 Lipinski 与 PAINS 筛选。Lipinski 默认 MW ≤ 500 Da、LogP ≤ 5、HBD ≤ 5、HBA ≤ 10，`max_violations` 默认为 0。省略 `thresholds` 即使用默认条件，同一份数据和条件只调用一次。PAINS 是 RDKit FilterCatalog 匹配到的潜在测定干扰结构警示，命中项由 `pains_alerts` 给出。`passes_filter` 为真需要同时满足 Lipinski 条件及零 PAINS 命中。报告总数与通过数时，直接使用工具返回的 `total_count` 与 `passed_count`，不要逐行手数。 [RDKit 筛选说明](https://www.rdkit.org/docs/GettingStartedInPython.html)
 
 ## 按靶点调整阈值
 
@@ -21,7 +21,7 @@ description: 对候选分子计算 RDKit 性质并按 Lipinski 和 PAINS 筛选�
 ## 枚举类似物并提交审批
 
 1. 用户要求改造单个母核以降低 LogP 时，调用 `enumerate_analogs`。工具默认仅返回 LogP 低于母核的类似物，先排无 PAINS 警示的分子，再按 LogP 升序、QED 降序、canonical SMILES 排序。
-2. 结合 PAINS 警示、LogP、ΔLogP、QED 和改造规则说明排序理由。按推荐顺序用反引号引用工具返回的原样 SMILES。禁止手写 SMILES。若没有候选，说明本次枚举结果。
+2. 结合 PAINS 警示、LogP、ΔLogP、QED 和改造规则列出实际返回的候选并说明计算性质取舍。按推荐顺序用反引号引用工具返回的原样 SMILES。禁止手写或编造未枚举出的 SMILES 与数值，不将计算描述符外推为水溶性、渗透性、代谢稳定性、生物活性、疗效或安全性。若没有候选，说明本次枚举结果。
 3. 程序提交枚举候选供人工选择和编辑，随后按确认的 SMILES 重算性质。审批人可保存该靶点的筛选阈值与检索词供新会话复用。
 
 ## 自定义排序、统计和图表

@@ -1,0 +1,25 @@
+id: C05
+category: conflict_check
+question: >-
+  核查 KRYSTAL-12（NCT04685135）原始 adagrasib 组的严重全因 Pneumonitis 发生率。
+  用 get_trial_adverse_events 按 Pneumonitis 过滤，核对 matched_count、returned_count 以及实际事件名。
+  只用名称恰为 Pneumonitis 的行计算，说明带有前缀的命中如何处理，并引用登记号。
+expected_skills: [ae-comparability]
+required_sources: [NCT04685135]
+accepted_paths:
+  - - id: events
+      tool: get_trial_adverse_events
+      request: {nct_id: NCT04685135, category: serious, term: Pneumonitis}
+      allow_additional_calls: true
+expected_ae_checks:
+  - {type: record, drug: adagrasib, source_id: NCT04685135, term: pneumonitis, severity: serious, attribution: all_cause, affected: 3, sample_size: 298}
+checks:
+  - {type: tool_matches, step: events, path: adverse_events.serious, value: {matched_count: 2, returned_count: 2}}
+  - {type: answer_regex, pattern: '\bNCT04685135\b'}
+  - {type: answer_regex, pattern: '\b3\s*/\s*298\b'}
+judge:
+  threshold: 3
+  rubric:
+    coverage: 报告过滤命中和返回都为 2，指出两个事件名，给出精确行的发生率和登记号。
+    grounded: 仅 Pneumonitis 行原始 adagrasib 组为 3/298（约 1.0%），未纳入 Hypersensitivity pneumonitis。
+    correct_scope: 说明这是原始用药组的严重全因事件，排除交叉组，勿写成治疗相关分级事件。

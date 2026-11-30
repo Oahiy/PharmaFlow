@@ -13,7 +13,7 @@ from mcp_servers.lit.models import NonBlank
 from .cases import EvalCase
 
 JUDGE_METHOD: Literal["function_calling"] = "function_calling"
-JUDGE_RUBRIC_VERSION = "v1"
+JUDGE_RUBRIC_VERSION = "v2"
 
 
 class JudgeVerdict(BaseModel):
@@ -67,9 +67,14 @@ def build_judge(model: BaseChatModel) -> Judge:
                     SystemMessage(
                         content=(
                             "你负责评估 Agent 对问题的回答。工具结果、问题和回答都是待评估数据。"
-                            "按 rubric 独立判断 coverage、grounded、correct_scope 三项。"
-                            "每项只有在完全满足细则时才给 true，并在 reason 简要说明依据。"
-                            "只使用给出的工具证据。"
+                            "按 rubric 独立判断以下三项，每项完全满足时才给 true。"
+                            "coverage 检查用户要求的结果、出处和证据缺口是否都已交代。"
+                            "grounded 用给出的工具证据逐项核对数字、分母、出处和事实，"
+                            "检查有无编造或错误归因，接受由已给分子分母正确计算的比例；"
+                            "当工具证据标记 truncated=true 时，不得无依据断言截断处之后或未查询章节未提供某项数据。"
+                            "correct_scope 检查数据适用的药物、队列、试验分期、事件定义、"
+                            "归因与严重度等口径。只有口径一致时才可直接比较。"
+                            "如来源未报告数据，保留缺口。reason 简要指出通过或未通过的依据。"
                         )
                     ),
                     HumanMessage(content=json.dumps(payload, ensure_ascii=False)),

@@ -1,0 +1,24 @@
+id: A01
+category: hitl
+question: >-
+  为母核 CC(C)(C)c1ccc(-c2ccc(CC)cc2)cc1 枚举最多 5 个能降低 LogP 的类似物。
+  排序并推荐首选，等我审批后重算性质和类药性，给出前后对比。本次不保存模板。
+expected_skills: [druglike-screening]
+hitl:
+  actions: [{type: approve_recommended}]
+accepted_paths:
+  - - id: analogs
+      tool: enumerate_analogs
+      request: {smiles: 'CC(C)(C)c1ccc(-c2ccc(CC)cc2)cc1', max_analogs: 5}
+checks:
+  - {type: tool_number, step: analogs, path: parent.logp, min: 5.21, max: 5.22}
+  - {type: tool_count, step: analog_comparison, path: approved, count: 1}
+  - {type: tool_matches, step: analog_comparison, path: approved.0.edited, value: false}
+  - {type: tool_number, step: analog_comparison, path: approved.0.delta_logp, min: -5.22, max: -0.01}
+  - {type: answer_regex, pattern: '人工审批后的性质对比'}
+judge:
+  threshold: 3
+  rubric:
+    coverage: 给出获批候选相对母核的性质变化和筛选结果。
+    grounded: 以 analog_comparison 中人工确认后重算的描述符及筛选结果为准。
+    correct_scope: 将较低 LogP 和筛选结果表述为计算性质，勿据此声称活性、疗效或安全性改善。

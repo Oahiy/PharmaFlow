@@ -256,14 +256,15 @@ def filter_druglike(request: DruglikeInput) -> DruglikeResult:
             thresholds and a maximum number of allowed Lipinski violations.
 
     Returns:
-        Each molecule's Lipinski violations, catalog alerts, pass status, and
-        optional molecule_chembl_id. HBD and HBA use RDKit Lipinski.NumHDonors
-        and Lipinski.NumHAcceptors.
+        Exact total_count and passed_count, plus each molecule's Lipinski
+        violations, catalog alerts, pass status, and optional molecule_chembl_id.
+        HBD and HBA use RDKit Lipinski.NumHDonors and Lipinski.NumHAcceptors.
         A molecule passes the combined filter when it passes Lipinski and has no
         PAINS alerts. Invalid SMILES have an error entry in input order.
     """
     thresholds = request.thresholds
     results: list[DruglikeMolecule | InvalidMolecule] = []
+    passed_count = 0
     for record, mol in _molecules(_records(request)):
         if mol is None:
             results.append(InvalidMolecule(**record.model_dump()))
@@ -279,13 +280,20 @@ def filter_druglike(request: DruglikeInput) -> DruglikeResult:
         violations = [name for name, violated in checks if violated]
         pains_alerts = _pains_alerts(mol)
         passes_lipinski = len(violations) <= thresholds.max_violations
+        passes_filter = passes_lipinski and not pains_alerts
+        if passes_filter:
+            passed_count += 1
         results.append(
             DruglikeMolecule(
                 **record.model_dump(),
                 lipinski_violations=violations,
                 passes_lipinski=passes_lipinski,
                 pains_alerts=pains_alerts,
-                passes_filter=passes_lipinski and not pains_alerts,
+                passes_filter=passes_filter,
             )
         )
-    return DruglikeResult(results=results)
+    return DruglikeResult(
+        total_count=len(results),
+        passed_count=passed_count,
+        results=results,
+    )

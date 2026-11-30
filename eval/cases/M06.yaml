@@ -1,0 +1,26 @@
+id: M06
+category: multi_hop
+question: >-
+  用 search_evidence 定位 CodeBreaK 200 的三期主论文，并引用论文片段的 citation_id。
+  论文的英文题名线索为 Sotorasib versus docetaxel for previously treated non-small-cell lung cancer。
+  用 get_trial_adverse_events 核对对应登记表 NCT04303780 的严重事件，
+  按 Alanine aminotransferase increased 过滤，逐组报告受影响人数/风险人数。
+  区分论文与登记表各自提供的证据。
+accepted_paths:
+  - - id: paper
+      tool: search_evidence
+      request: {query_contains: [CodeBreaK]}
+    - id: events
+      tool: get_trial_adverse_events
+      request: {nct_id: NCT04303780, category: serious, term: Alanine aminotransferase increased}
+required_sources: ['PMID:36764316', NCT04303780]
+checks:
+  - {type: tool_matches, step: events, path: adverse_events.serious, value: {matched_count: 1, returned_count: 1}}
+  - {type: answer_regex, pattern: 'pubmed:36764316:\d+'}
+  - {type: answer_regex, pattern: '\bNCT04303780\b'}
+judge:
+  threshold: 3
+  rubric:
+    coverage: 定位三期论文，引用片段 ID，并给出登记表的三个分组及计数。
+    grounded: 按原始严重 ALT 升高条目核对 Docetaxel 0/151、AMG 510 1/169 和交叉组 1/46。
+    correct_scope: 明确人数来自登记表的严重（全因）条目，区分论文 CTCAE 分级治疗相关结果。

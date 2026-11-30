@@ -1,5 +1,6 @@
 id: H03
 category: self_healing
+expected_skills: [druglike-screening]
 question: >-
   使用 export_properties 对 candidates 导出的数据集，按 qed 降序取前 10，
   同分按 molecule_chembl_id 升序。用 run_python 逐行打印 ChEMBL ID、空格和四位小数的 QED，

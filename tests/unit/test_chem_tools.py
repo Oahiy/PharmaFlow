@@ -292,3 +292,18 @@ def test_export_rejects_conflicting_property_columns(monkeypatch, tmp_path):
     with pytest.raises(ValueError, match="existing property columns: qed"):
         tools.export_properties(ExportPropertiesInput(dataset_id="upload_source"))
     assert list(tmp_path.iterdir()) == [source]
+
+
+def test_filter_druglike_reports_exact_counts():
+    result = tools.filter_druglike(
+        DruglikeInput(smiles=[CATECHOL, "not-a-smiles", ETHANOL])
+    )
+    assert result.total_count == 3
+    assert result.passed_count == 1
+    candidates = tools.filter_druglike(
+        DruglikeInput(
+            dataset_id="candidates",
+            thresholds=LipinskiThresholds(max_mw=620, max_logp=4.5),
+        )
+    )
+    assert (candidates.total_count, candidates.passed_count) == (50, 35)

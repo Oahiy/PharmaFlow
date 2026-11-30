@@ -1,0 +1,18 @@
+id: S07
+category: single_tool
+question: >-
+  用 search_evidence 在本地混合检索 sotorasib 说明书中关于既往免疫治疗的肝毒性数据。
+  按免疫治疗时间分组报告三组发生率，标明适用人群，引用结论所在片段的 citation_id。
+accepted_paths:
+  - - id: evidence
+      tool: search_evidence
+      request: {query_contains: [sotorasib]}
+required_sources: ['label:c80a362c-7ac3-4894-a076-0691e68ef8c1:warnings_and_cautions:5.1:0']
+checks:
+  - {type: answer_regex, pattern: 'label:c80a362c-7ac3-4894-a076-0691e68ef8c1:warnings_and_cautions:5\.1:0'}
+judge:
+  threshold: 3
+  rubric:
+    coverage: 报出既往免疫治疗距起始用药不超过 3 个月、超过 3 个月和未接受过免疫治疗三组。
+    grounded: 分别为 40%、18%、17%，引用含相应数字的说明书片段。
+    correct_scope: 标明 NSCLC 合并安全人群、960 mg 单药和各组的肝毒性发生率，勿将其写成分级比例或因果结论。

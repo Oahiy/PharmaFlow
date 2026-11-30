@@ -15,7 +15,7 @@ async def test_summary_counts_partial_runs_and_null_denominators(database_url):
     plan = [
         {"case_id": a, "category": "single_tool"},
         {"case_id": b, "category": "single_tool"},
-        {"case_id": c, "category": "exception"},
+        {"case_id": c, "category": "self_healing"},
         {"case_id": d, "category": "multi_hop"},
     ]
 
@@ -31,6 +31,15 @@ async def test_summary_counts_partial_runs_and_null_denominators(database_url):
                 git_commit="abc",
                 config={},
                 cases=plan,
+            )
+            # Reproduce the category snapshot of a run saved before Task 12.
+            await conn.execute(
+                """
+                UPDATE eval.runs
+                SET config = jsonb_set(config, '{cases,2,category}', to_jsonb('exception'::text))
+                WHERE run_id = %s
+                """,
+                (run_id,),
             )
             for case_id, tools, params, tokens, ms, failure in (
                 (a, True, True, 120, 200, None),

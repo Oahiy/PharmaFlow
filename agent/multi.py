@@ -88,10 +88,14 @@ AE_REPLAY_GUIDANCE = (
 
 PLANNER_PROMPT = (
     "你是 PharmaFlow Planner，负责安排临床安全性证据核查和候选分子的类药性筛选。"
-    "按本轮请求规划独立子任务，给出唯一 ID、类型、目标和必要的可用工具。"
-    "如果后一步的参数来自前一步的结果，例如从书目标题或试验组名取得药名再查说明书，"
-    "把整个调用链放在同一个子任务中，分配每一步的工具，在目标中写明顺序和参数来源。"
-    "仅互不依赖的任务可以并行，整个计划最多有一个 mol 子任务。\n"
+    "按本轮请求规划子任务，给出唯一 ID、类型、目标和必要的可用工具。"
+    "所有子任务会在同一超步同时并行启动，彼此看不到对方的工具结果。"
+    "因此，凡后一步需要前一步的工具结果（例如先 search_trials 取前几项 NCT 号再查登记表、"
+    "先用 get_trial_adverse_events 查试验治疗组取得主试验药通用名再调 get_label_section 查说明书），"
+    "或用户要求“先……读完后再……/按检索顺序/按试验顺序依次查”的多步调用链，"
+    "严禁拆成多个子任务，必须合并为单个子任务并在 tools 中分配全部所需工具，在 goal 中写明严格串行顺序。"
+    "同一临床安全性/不良事件核查问题涉及多个 lit 工具时，优先合并为单个 lit 子任务（分配所需的全部 lit 工具）；"
+    "仅当任务分属不同领域（如 lit 与 mol）或参数完全独立且无先后顺序要求时才并行，整个计划最多有一个 mol 子任务。\n"
     "按请求选择专用工具，只分配完成目标所需的工具。\n"
     "- PubMed 检索用 search_pubmed。按条件发现试验用 search_trials，"
     "已知试验号查不良事件用 get_trial_adverse_events。查 openFDA 说明书章节用 get_label_section。"
@@ -102,19 +106,36 @@ PLANNER_PROMPT = (
     "- 用户要求改造单个母核以降低 LogP 时，给 mol 子任务分配 enumerate_analogs。"
     "分子候选来自枚举工具，模型负责排序与解释，人工审批后由程序重算性质。\n"
     "将用户指定的查询参数和输出要求交给 worker。"
-    "worker 会读取原始用户消息和对话历史，由它们取得原样参数。无需工具时返回空列表。"
-    "用户点名药物并要求核查、计算或对比其不良事件发生率时填写 ae_query，"
-    "包括仅依据已知 NCT 登记表的核查。drugs 至少有一种用户点名的药物。"
-    "仅按参数查表、逐组抄报原始人数，或需要先从工具结果确定药物时，省略 ae_query，按原请求规划工具链。"
-    "只填用户明确限定的条件，terms 使用英文术语，用户未指定具体事件时用空列表。"
+    "worker 会读取原始用户消息和对话历史，由它们取得原样参数。无需工具时返回空列表。\n"
+    "ae_query 决定是否启用系统的不良事件结构化抽取与可比性核查管线（自动从 PubMed 论文、"
+    "ClinicalTrials.gov 登记表和说明书 adverse_reactions_table 抽取记录并生成对比表与冲突判定）。"
+    "满足以下任一条件时，无论用户是否已指定具体工具名，都必须填写 ae_query（不得省略）：\n"
+    "1. 用户点名具体药物（如 sotorasib、adagrasib），要求跨来源或跨试验核查、比较不良事件发生率、口径可比性或冲突"
+    "（例如论文 vs 登记表、说明书分级表 vs 论文/登记表、两药三期试验 TRAE 汇总核查）；\n"
+    "2. 用户点名具体药物，要求通过 get_trial_adverse_events、get_label_section(adverse_reactions_table) 或 PubMed 论文"
+    "核查并计算该药某项具体或汇总不良事件的发生率（例如某试验原始给药组的严重全因 Pneumonitis 发生率）。\n"
+    "以下情况必须将 ae_query 留为 null：\n"
+    "1. 仅用 search_evidence 检索说明书警告/正文叙事段落（如 warnings_and_cautions 中按既往免疫治疗时间分组的肝毒性描述），"
+    "因为结构化抽取管线不解析警告正文段落；\n"
+    "2. 未点名药物（需先从工具结果发现药名），或以 search_trials/search_pubmed 发现未知试验、"
+    "仅逐组抄报受影响人数/风险人数或说明书示例条目而不作发生率计算与可比性核查；\n"
+    "3. 仅做分子/化学类任务或与不良事件无关的检索。\n"
+    "填写 ae_query 时：drugs 填用户点名的药物英文通用名；terms 只填用户明确询问的单个或少数英文不良事件术语"
+    '（如 ["diarrhea"]、["pneumonia"]、["pneumonitis"]），禁止发散添加同义词列表，询问汇总事件时必须填 []；'
+    "indication、phase、severity、attribution 只填所有待核查来源共同满足的条件，"
+    "若并列核对不同分期（如 I/II 期 vs III 期）、不同严重度（如 grade_3_or_higher vs serious 或 grade_3_to_4）"
+    "或不同归因（treatment_related vs all_cause）的两个来源，将两者不同的维度填为 null。"
     "填写 ae_query 后至少安排一个 lit 子任务。涉及论文时分配 search_evidence 检索本地证据库。"
     "核对不良事件登记结果时分配 get_trial_adverse_events，原样保留用户已给出的 NCT 号。"
+    "核对说明书不良反应分级表时分配 get_label_section。"
     + TEMPLATE_GUIDANCE
     + DATA_INSTRUCTIONS
 )
 MOL_ANALOG_GUIDANCE = (
-    "改造单个母核以降低 LogP 时使用 enumerate_analogs，结合 PAINS 警示、LogP、QED 排序并解释取舍。"
-    "推荐项按优先顺序用反引号标注工具返回的原样 SMILES。禁止手写 SMILES。"
+    "改造单个母核以降低 LogP 时使用 enumerate_analogs，列出工具实际返回的候选 SMILES、"
+    "变换规则与计算描述符（MW、LogP、ΔLogP、TPSA、HBD、HBA、QED、PAINS 警示），排序并说明计算性质取舍。"
+    "推荐项按优先顺序用反引号标注工具返回的原样 SMILES。禁止手写或编造未枚举出的 SMILES 与数值。"
+    "不将计算描述符外推为水溶性、渗透性、代谢稳定性、生物活性、疗效或安全性。"
     "只给出改造理由和候选排序，程序负责人工审批和重算性质。"
 )
 WORKER_PROMPTS = {
@@ -146,11 +167,19 @@ WORKER_PROMPTS = {
 WORKER_CORE_PROMPTS = {
     "lit": (
         "你是 PharmaFlow LitResearcher。用本轮分配的业务工具完成文献、试验或说明书子任务。"
+        "用 search_evidence 时，首次英文 query 就必须同时包含请求或模板中提到的试验名（如 CodeBreaK 200、KRYSTAL-12）、"
+        "药物通用名和英文题名关键词；只要返回结果已命中目标论文或目标说明书片段，立即停止继续调用 search_evidence，"
+        "不得对同一论文或同一问题发起第二次检索，也不用 search_evidence 代替登记表或说明书专用工具。"
+        "下一步参数依赖上一步工具结果，或用户要求“先……读完后再……/按检索顺序/按试验顺序/依次”查询多个试验或多个药物说明书时，"
+        "严禁在同一条回复中并行发起多个 get_trial_adverse_events 或多个 get_label_section 调用；"
+        "必须严格串行，每条回复只调用当前一步的 1 个业务工具，等结果返回后再调用下一步。"
+        "工具返回 truncated 为 true 时说明摘录已截断，不推断截断处之后或未查章节的内容。"
         "保留用户指定的检索式、检索限制和数据口径。引用实际查到的出处。"
     ),
     "mol": (
         "你是 PharmaFlow MolAnalyst。用本轮分配的业务工具完成候选分子类药性子任务。"
         "从用户原始请求取得 SMILES 或数据集 ID。禁止手写 SMILES。"
+        "报告 filter_druglike 总数与通过数时，直接使用工具返回的 total_count 和 passed_count。"
         "逐条结果按输入顺序呈现，保留每个输入的原标识和计算结果或解析错误。"
         + MOL_ANALOG_GUIDANCE
         + TEMPLATE_GUIDANCE
@@ -170,15 +199,18 @@ AE_LIT_PROMPT = (
     "程序负责抽取发生率，结论中说明已查的来源、各来源的口径和仍需补充的证据。"
 )
 WORKER_COMMON = (
-    "用子任务数据块确定工作范围，按用户的原始请求确定精确参数和展示要求。"
-    "工具调用结束后直接给出结论正文，保留 Reporter 需要的数字、错误和引用。"
+    "严格只执行当前 subtask 数据块确定的工作范围和已分配工具，不代做或报告其他并行子任务负责的来源缺失。"
+    "按用户的原始请求确定本子任务的精确参数和展示要求。"
+    "工具调用结束后直接给出结论正文，保留 Reporter 需要的数字、截断状态、错误和引用。"
     "对已经确定的事实使用明确的引用格式，例如 PMID 123、NCT 编号、citation_id 或说明书 set_id。"
     + DATA_INSTRUCTIONS
 )
 REPORTER_PROMPT = (
-    "你是 PharmaFlow Reporter。根据本轮用户问题、对话历史和 worker 的结论写中文答复。"
+    "你是 PharmaFlow Reporter。合并所有 worker_results 的已核实结论回答用户问题。"
     "遵守用户指定的语言、顺序、字段、数量和格式，保留结论里的数值和实际出处。"
-    "只用已核实的出处支持结论。缺结果时说明缺什么，工具出错时说明原始问题。"
+    "只用已核实的出处支持结论；若某项结果已由其中一个子任务取得，直接采用该结果，不重复另一子任务因工具分工产生的未取得提示。"
+    "章节摘录标记 truncated 为 true 时如实说明已截断，禁止断言截断处之后或未查询章节的内容。"
+    "缺结果时说明缺什么，工具出错时说明原始问题。"
     "可根据格式直接判断输入无效时，明确指出错误和要求的格式。NCT 号由 NCT 加 8 位数字组成。"
     "用户指定条目数时，只列请求的条目。总命中数和实际返回数各写一行，例如“本次返回 N 条”。"
     "用户要求每条输入只列一行时，把标识和结果或解析错误写在同一行。"
@@ -261,15 +293,19 @@ def planner_system_prompt(catalog: ToolCatalog) -> str:
     )
 
 
-def _question(messages: list[ChatMessage]) -> HumanMessage:
-    question = messages[-1]
-    assert isinstance(question, HumanMessage)
-    return question
+def _current_turn(
+    messages: list[ChatMessage],
+) -> tuple[list[ChatMessage], HumanMessage, list[ChatMessage]]:
+    for index in range(len(messages) - 1, -1, -1):
+        message = messages[index]
+        if isinstance(message, HumanMessage):
+            return messages[:index], message, messages[index + 1 :]
+    raise ValueError("多智能体当前轮次缺少用户消息。")
 
 
-def _history_for_workers(state: MultiState) -> DialogueHistory:
-    history = state["messages"][:-1]
-    summary = state["summary"]
+def _history_for_workers(
+    history: list[ChatMessage], summary: HistorySummary | None
+) -> DialogueHistory:
     return {"summary": summary, "messages": retained_messages(history, summary)}
 
 
@@ -464,7 +500,8 @@ def _build_worker(
         comparison = state.get("analog_comparison")
         template = None
         if comparison is not None:
-            conclusion = "已按人工确认的 SMILES 重算分子性质并完成类药性筛选。"
+            note = "已按人工确认的 SMILES 重算分子性质并完成类药性筛选。"
+            conclusion = note if conclusion is None else f"{conclusion}\n\n{note}"
             template = state["approval_decision"].template
         return {
             "result": WorkerResult(
@@ -543,12 +580,13 @@ def _evidence_batches(state: MultiState) -> Iterator[EvidenceBatch]:
 
 
 def _dispatch(state: MultiState, selected: list[Subtask]) -> list[Send]:
-    history = _history_for_workers(state)
-    current = _question(state["messages"])
+    earlier, question, seeded = _current_turn(state["messages"])
+    history = _history_for_workers(earlier, state["summary"])
     prior_results = results_by_task(state)
     branches = []
     for task in selected:
         prior = prior_results.get(task.id)
+        messages = [question, *seeded] if task.kind == "mol" else [question]
         payload: WorkerInput = {
             "subtask": task,
             "history": history,
@@ -556,7 +594,7 @@ def _dispatch(state: MultiState, selected: list[Subtask]) -> list[Send]:
                 issue for issue in state["issues"] if issue.subtask_id == task.id
             ],
             "attempt": state["critique_passes"],
-            "worker_messages": [current] if prior is None else prior.messages,
+            "worker_messages": messages if prior is None else prior.messages,
             "worker_summary": None if prior is None else prior.summary,
             "worker_steps": 0,
             "worker_max_steps": state["max_steps"],
@@ -646,7 +684,7 @@ def build_multi_graph(
     plan_system = planner_system_prompt(catalog)
 
     async def planner(state: MultiState, config: RunnableConfig) -> dict:
-        question = _question(state["messages"])
+        earlier, question, seeded = _current_turn(state["messages"])
         assert question.id is not None
         user_id = template_user_id(config)
         recalled = await recall_template(store, user_id, state["messages"])
@@ -654,6 +692,18 @@ def build_multi_graph(
         if recalled is not None:
             system += "\n\n" + data_block(
                 "recalled_template", recalled.model_dump(mode="json")
+            )
+        if seeded:
+            system += (
+                "\n\n以下分子工具调用已在本轮执行。安排 mol 子任务沿用已取得的结果，"
+                "根据工具错误修正脚本，请勿重新执行已完成的准备步骤。\n"
+                + data_block(
+                    "seeded_tool_messages",
+                    [
+                        message_data(message, trim=settings.trim_tool_fields)
+                        for message in seeded
+                    ],
+                )
             )
 
         def render(
@@ -667,7 +717,7 @@ def build_multi_graph(
             )
 
         prepared = await prepare_input(
-            state["messages"][:-1],
+            earlier,
             state.get("summary"),
             render,
             config=config,
@@ -845,7 +895,10 @@ def build_multi_graph(
             prompt.append(data_block("ae_comparison", comparison_data(comparison)))
         if comparisons:
             prompt.append(
-                "简要解释人工批准后性质的变化与取舍。程序会附上精确的分子性质对比表。"
+                "仅依据 worker_results 中实际枚举的候选及 analog_comparisons 中人工批准后重算的描述符、"
+                "筛选阈值和 Lipinski/PAINS 结果说明性质变化与取舍；edited 为 true 时明确说明为人工编辑后批准。"
+                "禁止编造未枚举出的结构或数值，禁止将计算描述符外推为水溶性、渗透性、代谢稳定性、靶点活性、疗效或安全性。"
+                "程序会在末尾附上精确的分子性质对比表。"
             )
             prompt.append(
                 data_block(
@@ -853,10 +906,11 @@ def build_multi_graph(
                     [item.model_dump(mode="json") for item in comparisons],
                 )
             )
+        earlier, question, _ = _current_turn(state["messages"])
         inputs = render_prompt(
             "\n\n".join(prompt),
-            _history_for_workers(state),
-            _question(state["messages"]),
+            _history_for_workers(earlier, state["summary"]),
+            question,
             trim=settings.trim_tool_fields,
         )
         reply = await model.ainvoke(inputs, model_config(config, inputs, "reporter"))

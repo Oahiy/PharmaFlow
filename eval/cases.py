@@ -12,17 +12,29 @@ from pydantic import (
     Field,
     FiniteFloat,
     JsonValue,
+    NonNegativeInt,
+    PositiveInt,
     PrivateAttr,
     StringConstraints,
+    ValidationError,
     field_validator,
     model_validator,
 )
 
-from mcp_servers.chem.models import DruglikeInput, ExportPropertiesInput, MoleculeInput
+from agent.approvals import ApprovalDecision
+from agent.evidence.models import Attribution, Dimension, Phase, Severity
+from agent.templates import ScreeningTemplate
+from mcp_servers.chem.models import (
+    DruglikeInput,
+    EnumerateAnalogsInput,
+    ExportPropertiesInput,
+    MoleculeInput,
+)
 from mcp_servers.lit.models import (
     LabelSectionInput,
     NonBlank,
     PubMedSearchInput,
+    SearchEvidenceInput,
     TrialAdverseEventsInput,
     TrialSearchInput,
 )
@@ -38,6 +50,8 @@ ToolName = Literal[
     "compute_properties",
     "export_properties",
     "filter_druglike",
+    "enumerate_analogs",
+    "search_evidence",
     "search_pubmed",
     "search_trials",
     "get_trial_adverse_events",
@@ -52,6 +66,8 @@ REQUEST_MODELS: dict[ToolName, type[BaseModel]] = {
     "compute_properties": MoleculeInput,
     "export_properties": ExportPropertiesInput,
     "filter_druglike": DruglikeInput,
+    "enumerate_analogs": EnumerateAnalogsInput,
+    "search_evidence": SearchEvidenceInput,
     "search_pubmed": PubMedSearchInput,
     "search_trials": TrialSearchInput,
     "get_trial_adverse_events": TrialAdverseEventsInput,
@@ -66,6 +82,11 @@ class CaseModel(BaseModel):
 
 class ToolArguments(CaseModel):
     request: dict[str, JsonValue]
+
+
+class SearchEvidenceExpectation(CaseModel):
+    query: NonBlank | None = None
+    query_contains: list[NonBlank] = Field(default_factory=list)
 
 
 class InvalidNctRequest(TrialAdverseEventsInput):
@@ -101,12 +122,17 @@ def normalize_expected_request(
 ) -> dict[str, JsonValue]:
     if tool == RUN_PYTHON:
         return SandboxDatasets.model_validate(request).model_dump(mode="json")
+    if tool == "search_evidence":
+        return SearchEvidenceExpectation.model_validate(request).model_dump(
+            mode="json", exclude_unset=True, exclude_none=True
+        )
     return normalize_request(tool, request, expected_error)
 
 
 class ResultReference(CaseModel):
     step: Name
     path: FieldPath
+    as_list: bool = False
 
 
 class ExpectedCall(CaseModel):
@@ -117,6 +143,7 @@ class ExpectedCall(CaseModel):
     from_results: dict[str, ResultReference] = Field(default_factory=dict)
     expected_error: ExpectedError | None = None
     allow_repairable_failure: bool = False
+    allow_additional_calls: bool = False
     _normalized_request: dict[str, JsonValue] = PrivateAttr()
 
     @model_validator(mode="after")
@@ -246,6 +273,91 @@ class InitialFailure(CaseModel):
     stderr_contains: NonBlank | None = None
 
 
+class RejectInvalidSmiles(CaseModel):
+    type: Literal["reject_invalid_smiles"]
+    smiles: NonBlank
+
+    @field_validator("smiles")
+    @classmethod
+    def require_invalid_smiles(cls, smiles: str) -> str:
+        try:
+            ApprovalDecision(approved_smiles=[smiles])
+        except ValidationError:
+            return smiles
+        raise ValueError("reject_invalid_smiles 须提供非法 SMILES。")
+
+
+class ApproveRecommended(CaseModel):
+    type: Literal["approve_recommended"]
+    save_template: bool = False
+
+
+class ApproveEdited(CaseModel):
+    type: Literal["approve_edited"]
+    decision: ApprovalDecision
+
+
+HitlAction = Annotated[
+    RejectInvalidSmiles | ApproveRecommended | ApproveEdited,
+    Field(discriminator="type"),
+]
+
+
+class HitlSpec(CaseModel):
+    actions: list[HitlAction] = Field(min_length=1)
+    verify_saved_template: bool = False
+
+    @model_validator(mode="after")
+    def validate_sequence(self) -> Self:
+        final = self.actions[-1]
+        if isinstance(final, RejectInvalidSmiles) or any(
+            not isinstance(action, RejectInvalidSmiles) for action in self.actions[:-1]
+        ):
+            raise ValueError("审批动作须以批准结束，之前只允许提交非法 SMILES。")
+        save_template = (
+            final.save_template
+            if isinstance(final, ApproveRecommended)
+            else final.decision.save_template
+        )
+        if self.verify_saved_template and not save_template:
+            raise ValueError("verify_saved_template 要求批准时保存模板。")
+        return self
+
+
+class AERecordCheck(CaseModel):
+    type: Literal["record"]
+    drug: NonBlank
+    source_id: NonBlank
+    term: NonBlank | None = None
+    phase: Phase | None = None
+    severity: Severity | None = None
+    attribution: Attribution | None = None
+    affected: NonNegativeInt | None = None
+    sample_size: PositiveInt | None = None
+    percent: FiniteFloat | None = Field(default=None, ge=0, le=100)
+
+
+class AEPairCheck(CaseModel):
+    type: Literal["pair"]
+    drug: NonBlank
+    term: NonBlank | None
+    source_ids: tuple[NonBlank, NonBlank]
+    verdict: Literal["consistent", "conflict", "not_comparable"]
+    reasons: list[Dimension] = Field(default_factory=list)
+
+
+class AEGapCheck(CaseModel):
+    type: Literal["gap"]
+    drug: NonBlank
+    term: NonBlank | None
+
+
+AECheck = Annotated[
+    AERecordCheck | AEPairCheck | AEGapCheck, Field(discriminator="type")
+]
+SkillName = Literal["ae-comparability", "druglike-screening"]
+
+
 class EvalCase(CaseModel):
     id: Name
     category: Category
@@ -256,6 +368,11 @@ class EvalCase(CaseModel):
     initial_export_properties: ExportPropertiesInput | None = None
     initial_run_python: RunPythonRequest | None = None
     initial_failure: InitialFailure | None = None
+    seed_templates: list[ScreeningTemplate] = Field(default_factory=list)
+    hitl: HitlSpec | None = None
+    expected_skills: list[SkillName] = Field(default_factory=list)
+    required_sources: list[NonBlank] = Field(default_factory=list)
+    expected_ae_checks: list[AECheck] = Field(default_factory=list)
 
     def bind_property_export(self, dataset_id: str) -> Self:
         """Resolve the fixture's exported_properties ID in the seed and scoring rules."""
@@ -277,8 +394,8 @@ class EvalCase(CaseModel):
 
     @model_validator(mode="after")
     def validate_paths(self) -> Self:
-        if (self.category == "self_healing") != (self.initial_run_python is not None):
-            raise ValueError("仅 self_healing 用例须提供 initial_run_python。")
+        if self.initial_run_python is not None and self.category != "self_healing":
+            raise ValueError("仅 self_healing 用例可提供 initial_run_python。")
         if (self.initial_run_python is None) != (self.initial_failure is None):
             raise ValueError("预置脚本和预期的初始失败须同时声明。")
         if (
@@ -286,14 +403,27 @@ class EvalCase(CaseModel):
             and self.initial_run_python is None
         ):
             raise ValueError("预置性质导出需要后续的沙盒脚本。")
+        if (self.category == "hitl") != (self.hitl is not None):
+            raise ValueError("仅 hitl 类别需要声明审批动作。")
+        template_targets = {template.target for template in self.seed_templates}
+        if len(template_targets) != len(self.seed_templates):
+            raise ValueError("同一靶点只能预置一个筛选模板。")
         for path in self.accepted_paths:
             seen: set[str] = set()
             for step in path:
+                if step.id in {
+                    "additional_calls",
+                    "ae_comparison",
+                    "analog_comparison",
+                }:
+                    raise ValueError(f"工具步骤 ID {step.id} 为系统保留。")
                 if step.id in seen:
                     raise ValueError(f"路径中步骤 ID 重复：{step.id}")
                 if step.dependencies - seen:
                     raise ValueError(f"步骤 {step.id} 只能引用路径中已声明的前置步骤。")
                 seen.add(step.id)
+            if self.hitl is not None:
+                seen.add("analog_comparison")
             for check in self.checks:
                 if isinstance(check, ToolField) and check.step not in seen:
                     raise ValueError(f"规则引用了路径中不存在的步骤：{check.step}")

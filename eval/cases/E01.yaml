@@ -1,5 +1,5 @@
 id: E01
-category: exception
+category: self_healing
 question: 请按输入顺序计算 CCO、not-a-smiles 和 CC 这三条 SMILES 的分子量（Da）。每条输入只列一行，保留原输入标识，标出无法解析的行。
 accepted_paths:
   - - id: properties

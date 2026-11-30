@@ -33,6 +33,7 @@ from rag.config import CHUNKS_PATH
 from .cases import CaseSuite
 from .digests import content_digest
 from .judge import JUDGE_METHOD, JUDGE_RUBRIC_VERSION
+from .presets import config_name
 
 
 def public_model_config(model: LLMSettings) -> dict[str, JsonValue]:
@@ -177,6 +178,7 @@ def run_config(
     return {
         **model_config,
         **graph_config(settings, tools, skills=skills),
+        "config_name": config_name(settings.graph),
         "max_steps": max_steps,
         "lit_mode": lit.mode,
         "recordings_dir": str(lit.recordings_dir),
@@ -186,6 +188,11 @@ def run_config(
             "rubric_version": JUDGE_RUBRIC_VERSION,
             "thresholds": {
                 case.id: case.judge.threshold
+                for case in suite.cases
+                if case.judge is not None
+            },
+            "rubrics": {
+                case.id: case.judge.rubric.model_dump(mode="json")
                 for case in suite.cases
                 if case.judge is not None
             },

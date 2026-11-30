@@ -1,0 +1,29 @@
+id: M07
+category: multi_hop
+question: >-
+  沿用我保存的 KRAS G12C 模板做两项工作。先按模板检索词用 search_evidence
+  查三期主论文中两组各自与治疗相关的死亡例数。同时按模板阈值用 filter_druglike
+  筛选内置 candidates，并报告总数与同时通过 Lipinski 和 PAINS 的数量。
+seed_templates:
+  - target: KRAS G12C
+    thresholds: {max_mw: 610, max_logp: 4.0}
+    search_terms: [KRYSTAL-12, docetaxel]
+expected_skills: [druglike-screening]
+accepted_paths:
+  - - id: paper
+      tool: search_evidence
+      request: {query_contains: [KRYSTAL-12, docetaxel]}
+    - id: screening
+      tool: filter_druglike
+      request: {dataset_id: candidates, thresholds: {max_mw: 610, max_logp: 4.0}}
+required_sources: ['pubmed:40783289:2']
+checks:
+  - {type: tool_count, step: screening, path: results, count: 50}
+  - {type: tool_count, step: screening, path: results, where: {passes_filter: true}, count: 28}
+  - {type: answer_regex, pattern: 'pubmed:40783289:2|PMID[\s:：]+40783289'}
+judge:
+  threshold: 3
+  rubric:
+    coverage: 列出两组死亡例数与论文出处，同时报告模板筛选的总数和通过数。
+    grounded: KRYSTAL-12 主论文报告 adagrasib 4 例、多西他赛 1 例，筛选为 50 个中 28 个通过。
+    correct_scope: 死亡例数仅为试验中的治疗相关死亡，通过数仅指同时满足模板 Lipinski 规则及 PAINS。

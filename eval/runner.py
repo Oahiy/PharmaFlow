@@ -8,7 +8,7 @@ from http import HTTPStatus
 from pathlib import Path
 from time import perf_counter_ns
 from urllib.parse import parse_qsl, quote, quote_plus, unquote, urlsplit
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
 from anyio import BrokenResourceError, ClosedResourceError, EndOfStream
 from docker.errors import DockerException
@@ -18,6 +18,7 @@ from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import BaseTool
 from langfuse import Langfuse
 from langgraph.graph.state import CompiledStateGraph
+from langgraph.types import Command, StateSnapshot
 from mcp.shared.exceptions import McpError
 from openai import (
     APIConnectionError,
@@ -34,12 +35,14 @@ from pydantic import BaseModel, JsonValue
 from requests.exceptions import ConnectionError as DockerConnectionError
 from requests.exceptions import ReadTimeout
 
-from agent.config import AgentSettings, git_commit
+from agent.approvals import ApprovalDecision, ApprovalInterrupt
+from agent.config import AgentSettings, SkillsMode, git_commit
 from agent.graph import build_graph, is_multi_graph, turn_recursion_limit
 from agent.mcp_client import open_mcp_tools
 from agent.persistence import open_connection_pool, setup_checkpointer, setup_store
 from agent.skills import load_skills
-from agent.state import MultiState, TurnInput
+from agent.state import MultiState, TurnInput, WorkerState, ordered_results
+from agent.templates import ScreeningTemplate, template_user_id
 from agent.tracing import LANGFUSE_KEYS, CallbackFactory, trace_config
 from mcp_servers.chem.models import ExportPropertiesResult
 from mcp_servers.lit.config import DEFAULT_RECORDINGS_DIR, LitSettings
@@ -47,7 +50,13 @@ from rag.config import RagSettings
 from sandbox.models import RUN_PYTHON
 from sandbox.tool import create_run_python_tool, is_repairable_failure, sandbox_config
 
-from .cases import CASE_DIRECTORY, EvalCase, load_cases
+from .cases import (
+    CASE_DIRECTORY,
+    ApproveEdited,
+    EvalCase,
+    RejectInvalidSmiles,
+    load_cases,
+)
 from .judge import Judge, JudgeParseError
 from .provenance import run_config
 from .results import CaseResult
@@ -190,7 +199,18 @@ async def execute_case(
     config: RunnableConfig,
     usage: AgentUsage,
     tools_by_name: dict[str, BaseTool],
+    skills_mode: SkillsMode = "on_demand",
 ) -> CaseResult:
+    store = graph.store
+    user_id = template_user_id(config)
+    if case.seed_templates:
+        assert store is not None and user_id is not None
+        for template in case.seed_templates:
+            await store.aput(
+                (user_id, "templates"),
+                template.target,
+                template.model_dump(mode="json"),
+            )
     messages: list[AnyMessage] = [HumanMessage(content=case.question)]
     if case.initial_export_properties is not None:
         seed, exported = await _seed_call(
@@ -227,32 +247,124 @@ async def execute_case(
             )
         messages.extend([seed, failure])
     scored_from = len(messages)
-    turn: TurnInput = {"messages": messages, "step_count": 0, "max_steps": MAX_STEPS}
+    turn: TurnInput | Command = {
+        "messages": messages,
+        "step_count": 0,
+        "max_steps": MAX_STEPS,
+    }
     multi_state: MultiState | None = None
     multi = is_multi_graph(graph)
     agent_exception = None
+    hitl_error = None
+    snapshot = None
+    saved_template: ScreeningTemplate | None = None
+    actions = [] if case.hitl is None else case.hitl.actions
     start = perf_counter_ns()
-    try:
-        async with aclosing(
-            graph.astream(turn, config, stream_mode="values")
-        ) as stream:
-            async for state in stream:
-                if multi:
-                    multi_state = state
-                else:
-                    messages = state["messages"]
-    except Exception as exc:
-        if infrastructure_error(exc):
-            raise
-        agent_exception = exc
+    for index in range(len(actions) + 1):
+        try:
+            async with aclosing(
+                graph.astream(turn, config, stream_mode="values")
+            ) as stream:
+                async for state in stream:
+                    if multi:
+                        multi_state = state
+                    else:
+                        messages = state["messages"]
+        except Exception as exc:
+            if infrastructure_error(exc):
+                raise
+            agent_exception = exc
+            break
+
+        snapshot = await graph.aget_state(config)
+        if not snapshot.interrupts:
+            if index < len(actions):
+                hitl_error = f"缺少第 {index + 1} 次审批中断。"
+            break
+        if index == len(actions):
+            hitl_error = f"出现未预期的第 {index + 1} 次审批中断。"
+            break
+        (pending,) = snapshot.interrupts
+        proposal = ApprovalInterrupt.model_validate(pending.value)
+        error = proposal.validation_error
+        if index == 0 and error is not None:
+            hitl_error = f"首次审批中断已带有校验错误：{error}"
+            break
+        if index > 0 and (error is None or "非法 SMILES" not in error):
+            hitl_error = f"提交非法 SMILES 后缺少预期的 validation_error：{error}"
+            break
+
+        action = actions[index]
+        if isinstance(action, RejectInvalidSmiles):
+            payload = {"approved_smiles": [action.smiles], "save_template": False}
+        else:
+            if isinstance(action, ApproveEdited):
+                decision = action.decision
+            else:
+                candidate = next(
+                    (item for item in proposal.analogs if item.recommended), None
+                )
+                if candidate is None:
+                    hitl_error = "审批候选中缺少模型推荐项。"
+                    break
+                decision = ApprovalDecision(
+                    approved_smiles=[candidate.smiles],
+                    save_template=action.save_template,
+                    template=proposal.suggested_template
+                    if action.save_template
+                    else None,
+                )
+            payload = decision.model_dump(mode="json")
+            saved_template = decision.template
+        turn = Command(resume={pending.id: payload})
     elapsed_ms = (perf_counter_ns() - start) // 1_000_000
+
+    pending_worker: WorkerState | None = None
+    if (
+        multi
+        and hitl_error is not None
+        and snapshot is not None
+        and snapshot.interrupts
+    ):
+        with_subgraphs = await graph.aget_state(config, subgraphs=True)
+        (task,) = (task for task in with_subgraphs.tasks if task.interrupts)
+        assert isinstance(task.state, StateSnapshot)
+        pending_worker = task.state.values
+
+    analog_comparison = None
+    ae_comparison = None
+    if multi_state is not None and "turn_id" in multi_state:
+        ae_comparison = multi_state["ae_comparison"]
+        analog_comparison = next(
+            (
+                result.analog_comparison
+                for result in ordered_results(multi_state)
+                if result.analog_comparison is not None
+            ),
+            None,
+        )
+    if case.hitl is not None and hitl_error is None and agent_exception is None:
+        if analog_comparison is None:
+            hitl_error = "审批结束后缺少 analog_comparison。"
+        elif case.hitl.verify_saved_template:
+            assert (
+                store is not None and user_id is not None and saved_template is not None
+            )
+            item = await store.aget((user_id, "templates"), saved_template.target)
+            if item is None or item.value != saved_template.model_dump(mode="json"):
+                hitl_error = f"Store 未写入已批准的筛选模板 {saved_template.target}。"
 
     assessment = score_case(
         case,
         messages[scored_from:]
         if multi_state is None
-        else multi_score_messages(multi_state),
+        else multi_score_messages(multi_state, pending_worker),
         describe_exception(agent_exception) if agent_exception is not None else None,
+        mode="multi" if multi else "single",
+        skills_mode=skills_mode,
+        ae_comparison=ae_comparison,
+        analog_comparison=analog_comparison,
+        hitl_error=hitl_error,
     )
     detail = {} if assessment.error_detail is None else assessment.error_detail.copy()
     if multi_state is not None and multi_state.get("reporter_unverified_ids"):
@@ -265,6 +377,7 @@ async def execute_case(
         input_tokens=usage.input_tokens,
         tools_correct=assessment.tools_correct,
         params_valid=assessment.params_valid,
+        skill_selected=assessment.skill_selected,
         failure_type=assessment.failure_type,
         error_detail=detail if detail else None,
         repair_attempts=assessment.repair_attempts,
@@ -313,10 +426,6 @@ async def run_suite(
     recordings_dir: Path = DEFAULT_RECORDINGS_DIR,
 ) -> tuple[UUID, list[DictRow]]:
     suite = load_cases(case_directory)
-    if settings.graph.mode == "multi" and any(
-        case.category == "self_healing" for case in suite.cases
-    ):
-        raise ValueError("多智能体模式暂不支持自愈评测用例。")
     skills = load_skills()
     lit = LitSettings(mode="replay", recordings_dir=recordings_dir.resolve())
     rag = RagSettings.from_env()
@@ -327,7 +436,7 @@ async def run_suite(
         "QDRANT_URL": str(rag.qdrant_url),
         "FASTEMBED_CACHE_PATH": str(rag.cache_path),
     }
-    run_id, user_id = uuid4(), uuid4()
+    run_id, run_user_id = uuid4(), uuid4()
     commit = git_commit()
     secrets = secret_values(settings)
 
@@ -363,7 +472,7 @@ async def run_suite(
                 await start_run(
                     conn,
                     run_id=run_id,
-                    user_id=user_id,
+                    user_id=run_user_id,
                     tag=tag,
                     git_commit=commit,
                     config=config,
@@ -376,17 +485,18 @@ async def run_suite(
 
             for case in suite.cases:
                 thread_id = uuid4()
+                case_user_id = uuid5(run_user_id, case.id)
                 trace_id = Langfuse.create_trace_id()
                 usage = AgentUsage()
                 invocation = trace_config(
                     [callback_factory(trace_id), usage],
                     thread_id=thread_id,
-                    user_id=user_id,
+                    user_id=run_user_id,
                     tags=[tag, commit],
                 )
                 invocation["configurable"] = {
                     "thread_id": str(thread_id),
-                    "user_id": str(user_id),
+                    "user_id": str(case_user_id),
                 }
                 invocation["recursion_limit"] = turn_recursion_limit(graph, MAX_STEPS)
                 try:
@@ -399,6 +509,7 @@ async def run_suite(
                         config=invocation,
                         usage=usage,
                         tools_by_name=tools_by_name,
+                        skills_mode=settings.graph.skills_mode,
                     )
                 except (APIConnectionError, APIStatusError) as exc:
                     if not model_service_error(exc):

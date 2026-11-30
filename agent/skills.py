@@ -140,7 +140,12 @@ class LoadSkillInput(BaseModel):
 
 
 class ReadSkillFileInput(LoadSkillInput):
-    path: str = Field(description="File path relative to the skill directory.")
+    path: str = Field(
+        description=(
+            "Exact relative file path explicitly linked in the loaded SKILL.md body "
+            "(e.g. references/ctcae-and-ctgov.md). Never guess unlisted file names."
+        )
+    )
 
 
 class LoadedSkill(BaseModel):
@@ -205,11 +210,12 @@ def create_skill_tools(skills: SkillRegistry) -> tuple[BaseTool, BaseTool]:
     def read_skill_file(
         name: str, path: str, tool_call_id: Annotated[str, InjectedToolCallId]
     ) -> ToolMessage:
-        """Read a UTF-8 reference file from an available skill.
+        """Read a UTF-8 reference file explicitly linked by an available skill.
 
         Args:
             name: An available skill name.
-            path: The relative path cited by the skill instructions.
+            path: Exact relative path explicitly linked in the skill's SKILL.md body.
+                Skill directories never store drug labels or trial data; never guess paths.
             tool_call_id: ID injected by the tool runtime.
 
         Returns:
@@ -261,8 +267,11 @@ def skill_scope(
         "可用技能",
         *(f"- {name} — {skill.metadata.description}" for name, skill in scoped.items()),
         (
-            "执行对应领域任务前，先调用 load_skill(name) 获取操作说明。"
-            "需要正文引用的资料时，调用 read_skill_file(name, path)，path 使用正文中的相对路径。"
+            "本节点配有领域技能。凡执行临床安全性/不良事件核查（含单试验登记表、说明书不良反应表或论文核查）、"
+            "候选分子类药性筛选、类似物枚举或沙盒数据分析/脚本修正任务（含修正前序报错脚本）时，"
+            "务必在首个工具调用轮次调用 load_skill(name) 加载操作说明（可与首个业务工具同轮并行调用）。"
+            "仅当已加载的正文明确列出参考文件相对路径链接时，才调用 read_skill_file(name, path)；"
+            "技能目录不含药品说明书或试验结果，禁止猜测未列出的文件路径。"
             "这两个工具成功返回的 content 提供领域操作说明和参考资料。"
         ),
     ]

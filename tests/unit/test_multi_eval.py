@@ -3,20 +3,24 @@ from hashlib import sha256
 from uuid import UUID, uuid4
 
 import pytest
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from pydantic import ValidationError
 from test_multi_graph import config_for, request, task, turn
 
 from agent.config import AgentSettings, GraphSettings, LLMSettings
 from agent.graph import build_graph
-from eval.cases import CASE_DIRECTORY, EvalCase, load_cases
+from eval.cases import EvalCase, load_cases
 from eval.compare import GRAPH_CONFIG_FIELDS, read_comparison
 from eval.provenance import graph_config
 from eval.run import evaluate
-from eval.runner import execute_case, run_suite
+from eval.runner import execute_case
 from eval.scoring import multi_score_messages, observed_calls, score_case
 from eval.usage import AgentUsage
+from sandbox import artifacts
+from sandbox.executor import PythonExecution
+from sandbox.models import SandboxError
+from sandbox.tool import create_run_python_tool
 
 
 async def unexpected_judge(*args):
@@ -187,16 +191,74 @@ async def test_reporter_allows_user_provided_ids_and_ignores_bare_numbers(
     )
 
 
-async def test_multi_self_healing_suite_is_rejected_before_start(task8_model):
-    with pytest.raises(ValueError, match="多智能体模式暂不支持自愈"):
-        await run_suite(
-            settings_for("multi"),
-            tag="fixture",
-            model=task8_model(replies={}),
-            judge=unexpected_judge,
-            callback_factory=lambda *args: None,
-            case_directory=CASE_DIRECTORY.parent / "cases_self_healing",
+async def test_multi_self_healing_scores_only_the_model_repairs(
+    task8_model, plan_reply, python_call, png_bytes, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(artifacts, "ARTIFACTS_DIR", tmp_path)
+    case = next(case for case in load_cases().cases if case.id == "H01")
+    executed = []
+
+    def execute(request, call_id):
+        executed.append(request)
+        if request == case.initial_run_python:
+            return PythonExecution(
+                "",
+                "KeyError: 'IC50_NM'\n",
+                1,
+                SandboxError(kind="code", message="检查列名。"),
+            )
+        return PythonExecution(
+            "rows=50\nmin_ic50_nm=1.70\n", "", 0, files={"ic50.png": png_bytes}
         )
+
+    model = task8_model(
+        replies={
+            "Planner": [plan_reply(task("mol", "run_python"))],
+            "MolAnalyst": [
+                AIMessage(
+                    content="",
+                    tool_calls=[
+                        python_call("repaired", "print('fixed')", ["candidates"])
+                    ],
+                ),
+                AIMessage(content="脚本已修正。"),
+            ],
+            "Reporter": [AIMessage(content="rows=50\nmin_ic50_nm=1.70\n图已生成。")],
+        }
+    )
+    run_python = create_run_python_tool(execute)
+    graph = build_graph(
+        model,
+        [run_python],
+        InMemorySaver(),
+        settings=GraphSettings(mode="multi"),
+        extraction_model=model,
+    )
+    config = config_for(graph)
+    result = await execute_case(
+        case,
+        graph=graph,
+        judge=unexpected_judge,
+        config=config,
+        thread_id=UUID(config["configurable"]["thread_id"]),
+        trace_id=uuid4().hex,
+        usage=AgentUsage(),
+        tools_by_name={run_python.name: run_python},
+    )
+    assert result.success and result.repair_attempts == 1
+    assert executed[0] == case.initial_run_python and len(executed) == 2
+    planner_messages, _ = model.received["Planner"][0]
+    assert "seeded_tool_messages" in planner_messages[0].text
+    assert "KeyError" in planner_messages[0].text
+    assert planner_messages[-1].text == case.question
+    worker_messages, _ = model.received["MolAnalyst"][0]
+    assert isinstance(worker_messages[-1], ToolMessage)
+    assert worker_messages[-1].status == "error"
+    assert "KeyError" in worker_messages[-1].text
+    snapshot = await graph.aget_state(config)
+    assert [
+        call.id for call in observed_calls(multi_score_messages(snapshot.values))
+    ] == ["repaired"]
 
 
 async def test_multi_eval_requires_cheap_model_before_starting_langfuse(monkeypatch):

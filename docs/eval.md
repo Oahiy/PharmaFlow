@@ -1,6 +1,96 @@
-# Task 5 评测运行手册
+# 评测运行手册
 
-评测集包含 12 条用例，分别覆盖 6 条单工具、3 条多跳和 3 条异常场景。运行器为每轮生成 `run_id` 和 `user_id`，为每条用例生成独立的 `thread_id` 与 Langfuse trace ID。Agent 最多调用模型 10 次。两个 MCP 会话使用独立的 stdio 子进程，lit-mcp 固定从 `data/lit_recordings` 回放。
+## Task 12 全量评测
+
+`eval/cases` 包含 30 条用例，覆盖单工具、多跳、异常自愈、冲突核查和人工审批。四组实验使用同一目录。每轮生成 `run_user_id`，每条用例使用由运行用户 ID 和用例 ID 派生的 Store 命名空间。H01–H03 的修正次数纳入自愈恢复率。E01–E03 的修正次数为空。
+
+已有 Task 11 评测库先应用 [008 迁移](../eval/migrations/008_task12_full_eval.sql)。新库由运行器建表。使用本地 Postgres、Qdrant 索引和 `pharmaflow-sandbox:1` 镜像。模型、`LLM_CHEAP_MODEL` 与 Langfuse 凭据沿用下文的配置方式。
+
+```sh
+docker compose up -d --wait postgres qdrant
+docker compose exec -T postgres psql -U pharmaflow -d pharmaflow -v ON_ERROR_STOP=1 \
+  < eval/migrations/008_task12_full_eval.sql
+
+uv run --locked python -m eval.run --tag task12-round1 --preset single-baseline
+uv run --locked python -m eval.run --tag task12-round1 --preset multi-default
+uv run --locked python -m eval.run --tag task12-round1 --preset multi-no-compression
+uv run --locked python -m eval.run --tag task12-round1 --preset multi-skills-inline
+```
+
+记录四个 `run_id`。用 `multi-default` 的首轮 ID 导出 6 条样本。根据问题、回答、rubric 和工具证据填完四项 `human_*`，取值为 `true` 或 `false`，需要时补 `notes`。
+
+```sh
+IFS= read -r MULTI_DEFAULT_RUN_ID
+uv run --locked python -m eval.human_review export --run-id "$MULTI_DEFAULT_RUN_ID" \
+  --output /tmp/pharmaflow-task12-reviews.yaml
+```
+
+```sh
+uv run --locked python -m eval.human_review import --input /tmp/pharmaflow-task12-reviews.yaml
+```
+
+结合首轮结果和 Langfuse trace 归因，修改后用相同预设跑第二轮。保留 `eval/cases` 的内容，使两轮的用例摘要一致。配置名由架构开关决定，修改模型提示词和工具定义时可用同一配置名对比。
+
+```sh
+uv run --locked python -m eval.report --output eval/report.md
+```
+
+报告默认读取当前用例摘要下的已完结运行，以及最新的已完结检索运行。配置、类别和失败分布采用每个配置在所选运行中的最新一轮。相邻指标差值和回归清单使用所选运行的同配置时间序列。
+
+可用 `--run-ids` 选定待比较的运行，用 `--retrieval-run-id` 指定检索运行。项目级 trace 链接可通过 `LANGFUSE_PROJECT_URL` 配置。 [.env.example](../.env.example)
+
+### Task 12 对比实验与 Bad Case 迭代记录
+
+所有正式评测均在 30 条自建用例（单工具 8、多跳 8、异常自愈 6、冲突核查 5、HITL 3）上单次运行，主模型与 Judge 为 `deepseek-v4-pro`，辅助摘要/抽取模型为 `deepseek-flash`，温度为 0、关闭 thinking，lit-mcp 固定使用录制回放，完整 SQL 统计表见 [eval/report.md](../eval/report.md)。
+
+#### 1. 首轮四组同口径对比（`task12-round1`，用例摘要 `3a2c122f...`）
+
+| 配置 | Run ID | 工具选择 | 参数合法 | 技能选择 | 3 轮自愈 | 任务成功 | 平均 Judge | 平均输入 token | 平均耗时 (ms) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `single-baseline` | `43eca884-a3af-4b0d-a40c-aab100ce5a3e` | 63.3% | 88.5% | 92.9% | 100.0% | 60.0% | 2.89 | 19,269.1 | 13,399.8 |
+| `multi-default` | `07b4e222-b268-4581-b852-68db95a551bc` | 93.3% | 89.7% | 92.9% | 66.7% | 63.3% | 2.82 | 16,686.3 | 18,221.9 |
+| `multi-no-compression` | `dd32584e-124c-4037-9ac4-0d328b0dae4e` | 93.3% | 89.7% | 92.9% | 66.7% | 66.7% | 2.90 | 25,840.1 | 19,155.8 |
+| `multi-skills-inline` | `23444de1-d97c-4609-817c-1040b6491299` | 86.7% | 82.8% | NULL | 100.0% | 56.7% | 2.11 | 26,212.2 | 20,791.9 |
+
+- **多智能体 vs 单 Agent**：`multi-default` 工具选择准确率高出 30.0 pp（93.3% vs 63.3%），HITL 场景下 `single-baseline` 为 0.0%（无子图审批流）。
+- **上下文压缩消融**：首轮同口径下，`multi-default` 较 `multi-no-compression` 平均输入 token 降低 **35.4%**（16,686.3 vs 25,840.1）。
+- **技能按需加载消融**：将技能正文和参考资料全部内联后（`multi-skills-inline`），平均输入 token 增加 **57.1%**（26,212.2 vs 16,686.3），且任务成功率从 63.3% 降至 56.7%。
+- **检索三组对比（沿用 Task 7，Run ID `2e7a2d17-2a23-4734-9f2e-bc76a8dcc701`，15 条标注查询）**：`dense` Recall@8 0.6333 / MRR 0.5217；`hybrid` 0.8667 / 0.7083；`hybrid_rerank` 0.8667 / 0.7778。
+
+#### 2. Judge 人工盲评复核
+
+从 `multi-default` 首轮（`07b4e222-b268-4581-b852-68db95a551bc`）盲抽 6 条复核，Judge 与人工通过结论一致率 **83.3%（5/6）**。唯一误判为 `M03` 误通过：工具返回 `warnings_and_cautions` 时 `truncated=true`，回答未披露截断且断言未查章节内容，但 Judge 仍给 3/3。据此在 [eval/judge.py](../eval/judge.py) 补充了对 `truncated=true` 截断披露与禁推未查章节的专项核查要求。
+
+#### 3. 业务侧 Bad Case 归因与迭代（固定用例摘要 `7727f48f...`）
+
+在修订 `C01`/`M06` 用例基线并完成 `task12-round2` 后，后续迭代**保持 `eval/cases/*.yaml` 完全不变**（`cases_sha256` 固定为 `7727f48f367b5d77a68de814b2a09219f84116ada39adc04695b7bdb11c7e44e`），仅围绕失败根因修改业务代码、Pydantic Schema 约束、工具 docstring、节点 Prompt 与技能正文：
+
+| 失败类型 / 典型用例 | 根因定位 | 业务侧改动 |
+| --- | --- | --- |
+| `judge_below_threshold`（`S08`、`A01`） | 1）`DruglikeResult` 未返回确定性汇总计数字段，模型手数 35 条通过项误算成 33；2）`MolAnalyst` 审批后 `finalize()` 覆盖了枚举排序结论，导致 `Reporter` 在 `structured_worker_results` 模式下编造第 2–5 个候选。 | 在 [mcp_servers/chem/models.py](../mcp_servers/chem/models.py) 与 [mcp_servers/chem/tools.py](../mcp_servers/chem/tools.py) 为 `DruglikeResult` 新增 `total_count` / `passed_count`；在 [agent/multi.py](../agent/multi.py) 的 `finalize()` 保留原排序结论并追加重算说明；同步更新 [skills/druglike-screening/SKILL.md](../skills/druglike-screening/SKILL.md)。 |
+| `tool_error`（`C04`） | 模型猜测不存在的技能参考路径（`references/adagrasib-label.md`）。 | 收紧 [agent/skills.py](../agent/skills.py) 中 `ReadSkillFileInput.path`、`read_skill_file` docstring 与 `skill_scope` 引导，禁止猜测未在 `SKILL.md` 显式链接的路径。 |
+| `invalid_args` / `wrong_tool`（`M03`、`M06`、`M08`） | 1）Planner 将“先查试验取主试验药通用名再查说明书”拆成两个并行子任务，导致 `label_check` 盲猜 `sotorasib`；2）`LitResearcher` 在顺序查询多个说明书时同轮并发调用两个 `get_label_section`；3）`search_evidence` 首轮 query 漏带试验名或命中后重复检索。 | 在 [agent/multi.py](../agent/multi.py)（`PLANNER_PROMPT`、`WORKER_CORE_PROMPTS`）、[agent/state.py](../agent/state.py)（`Plan.tasks` 描述）及 [mcp_servers/lit/models.py](../mcp_servers/lit/models.py)（`LabelSectionInput.drug`、`SearchEvidenceInput.query`）明确禁止拆分有数据/顺序依赖的 `lit` 步骤、禁止顺序查询时同轮并发、首轮保留试验名且命中即停。 |
+| `extraction_error` / `step_limit`（`C01`–`C05`、`S07`） | 1）用户在提问中指定工具名时，Planner 将 `Plan.ae_query` 置为 `null`，跳过 `extract` / `ReviewAEEvidence` 管线；2）`S07` 仅检索 `warnings_and_cautions` 叙事段落却误填 6 个同义词 `terms`，触发 `ae-supplement` 反复补检直至 `step_limit`；3）`AEExtractor` 在 `quotes` 漏带分母句或跨文档混入试验/剂量。 | 在 [agent/multi.py](../agent/multi.py) 与 [agent/state.py](../agent/state.py) 明确 `ae_query` 触发正反边界（跨源/单源发生率核查必填、说明书警告叙事段落与发现型多跳必留 `null`、禁止发散同义词）；收紧 [agent/evidence/extraction.py](../agent/evidence/extraction.py) 与 [skills/ae-comparability/SKILL.md](../skills/ae-comparability/SKILL.md)。 |
+
+**同用例集（`cases_sha256: 7727f48f...`）三轮迭代结果对比**：
+
+| 轮次（`multi-default`） | Run ID | 工具选择 | 参数合法 | 技能选择 | 3 轮自愈 | 任务成功 | `conflict_check` | `multi_hop` | `hitl` | 平均 Judge | 平均输入 token | 平均耗时 (ms) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `task12-round2`（改前） | `237ae046-3264-460f-a2ed-4e45c0eb0fa1` | 93.3% | 89.7% | 85.7% | 100.0% | 70.0% | 20.0% | 62.5% | 66.7% | 2.64 | 18,322.7 | 19,572.8 |
+| `task12-round3`（第 1 轮修） | `f9cb5558-4ec6-4d2e-b53b-c03eb64f7485` | 90.0% | 93.1% | 85.7% | 100.0% | 73.3% | 20.0% | 62.5% | 100.0% | 3.00 | 21,135.9 | 19,606.4 |
+| `task12-round4`（第 2 轮修） | `05374d08-a85e-4469-ac2a-870feb18063c` | **96.7%** | **96.6%** | **92.9%** | **100.0%** | **90.0%** | **80.0%** | **87.5%** | **100.0%** | **3.00** | **18,252.6** | **18,236.8** |
+
+相对 `task12-round2`，`task12-round4` 在完全相同的 30 条用例上任务成功率提升 **+20.0 pp**（70.0% → 90.0%，21/30 → 27/30），参数合法率提升 **+6.9 pp**，技能选择准确率提升 **+7.2 pp**，平均 Judge 分数提升 **+0.36**（2.64 → 3.00），平均耗时下降 **1,336.0 ms**。
+
+**`task12-round4` 剩余失败（3/30）与未加载技能（1/14）**：
+- `C02`（`extraction_error`）：工具调用、参数与中文口径分析均正确，但 Planner 仍单独将该题 `ae_query` 设为 `null`，未触发结构化 `ae_comparison`。
+- `M06`（`invalid_args`）：`search_evidence` 已准确命中 `pubmed:36764316:0..4` 全部 5 个片段，但首次检索式仅复制了英文题名而漏写 `CodeBreaK` 关键词。
+- `S01`（`rule_failed`）：`MolAnalyst` 已准确计算并标明 `CCO`（MW 46.069 Da、HBD 1、HBA 1），但 `Reporter` 汇总输出时过度精简，省略了输入分子标识 `CCO`。
+- `H03`（任务通过，但 `skill_selected=False`）：在已有预置沙盒 traceback 的修复场景中，`MolAnalyst` 直接修正代码执行 `run_python`，未先调用 `load_skill("druglike-screening")`。
+
+## Task 5 历史基线
+
+Task 5 基线使用 12 条用例，分别覆盖 6 条单工具、3 条多跳和 3 条异常场景。运行器为每轮生成 `run_id` 和 `user_id`，为每条用例生成独立的 `thread_id` 与 Langfuse trace ID。Agent 最多调用模型 10 次。两个 MCP 会话使用独立的 stdio 子进程，lit-mcp 固定从 `data/lit_recordings` 回放。
 
 ## 配置 Langfuse 凭据
 
@@ -222,7 +312,7 @@ Judge 按覆盖要求、证据可追溯、口径正确三个布尔项打分，�
 
 ## Task 6 自愈评测
 
-`eval/cases_self_healing` 单独运行并拥有独立的 `cases_sha256`。全新评测库由当前 `schema.sql` 初始化。已有 Task 5 评测库先执行 006，增加 `self_healing` 类别和可空的 `eval.results.repair_attempts`。已有结果的修正次数为 `NULL`。 [006 迁移 SQL](../eval/migrations/006_sandbox_self_healing.sql)
+Task 6 自愈评测单独运行并拥有独立的 `cases_sha256`，三个用例在 Task 12 迁入 `eval/cases`。全新评测库由当前 `schema.sql` 初始化。已有 Task 5 评测库先执行 006，增加 `self_healing` 类别和可空的 `eval.results.repair_attempts`。已有结果的修正次数为 `NULL`。 [006 迁移 SQL](../eval/migrations/006_sandbox_self_healing.sql)
 
 ```sh
 docker compose exec -T postgres psql -U pharmaflow -d pharmaflow -v ON_ERROR_STOP=1 \
@@ -240,16 +330,18 @@ docker compose exec -T postgres psql -U pharmaflow -d pharmaflow -v ON_ERROR_STO
 
 ```sh
 docker build -t pharmaflow-sandbox:1 sandbox
-uv run python -m eval.run --tag v3-self-healing --cases eval/cases_self_healing
+healing_eval_dir=$(mktemp -d)
+cp eval/cases/H0[1-3].yaml "$healing_eval_dir/"
+uv run python -m eval.run --tag v3-self-healing --cases "$healing_eval_dir"
 ```
 
 每轮有 3 条用例。运行器在首个模型调用前执行预置步骤，并核对实际错误类型。列名错误还须命中指定的 traceback。预置步骤和结果进入模型上下文，评分和计时从后续修正开始。Docker 基础设施故障或预置步骤未产生指定错误时，运行中止。
 
 | 用例 | 预置失败 | 恢复验收 |
 | --- | --- | --- |
-| H01 | 在原始 CSV 中读取大写 `IC50_NM` | 返回正确的非空记录数和最小值，并生成直方图。[H01 规则](../eval/cases_self_healing/H01.yaml) |
-| H02 | 重复计算同一组记录的中位数，触发 15 秒超时 | 在执行时间内返回全部 50 条记录的精确中位数 77.50 nM。[H02 规则](../eval/cases_self_healing/H02.yaml) |
-| H03 | 调用 chem-mcp 的 `export_properties`，用它返回的数据集执行脚本，读取大写 `QED` 触发 `KeyError` | 修正脚本沿用本轮派生 ID，输出十条按 QED 降序排列的 ChEMBL 记录和 MW–LogP 散点图。排名检查逐行核对 ID 和四位小数的 QED，允许另外打印保存提示。用例内的 `exported_properties` 在执行和判分前绑定到真实 ID。[H03 规则](../eval/cases_self_healing/H03.yaml) |
+| H01 | 在原始 CSV 中读取大写 `IC50_NM` | 返回正确的非空记录数和最小值，并生成直方图。[H01 规则](../eval/cases/H01.yaml) |
+| H02 | 重复计算同一组记录的中位数，触发 15 秒超时 | 在执行时间内返回全部 50 条记录的精确中位数 77.50 nM。[H02 规则](../eval/cases/H02.yaml) |
+| H03 | 调用 chem-mcp 的 `export_properties`，用它返回的数据集执行脚本，读取大写 `QED` 触发 `KeyError` | 修正脚本沿用本轮派生 ID，输出十条按 QED 降序排列的 ChEMBL 记录和 MW–LogP 散点图。排名检查逐行核对 ID 和四位小数的 QED，允许另外打印保存提示。用例内的 `exported_properties` 在执行和判分前绑定到真实 ID。[H03 规则](../eval/cases/H03.yaml) |
 
 运行时从当前用户消息后的可修复失败推导额度。首次失败后最多尝试 3 次修正。成功的诊断脚本不消耗失败额度。`dataset_ids` 为必填参数，无 CSV 输入时显式传 `[]`。缺参时 ToolNode 将校验错误回给模型，调用在启动容器前结束。
 
@@ -327,7 +419,7 @@ uv run --no-sync python -m eval.run --tag v3-baseline &&
 
 ### Task 6 提交后正式评测
 
-从包含本次修改的提交在干净工作区复跑。基础与自愈用例各跑两轮，每轮保存 run ID、Git commit、提示词和工具定义摘要及汇总表。上述开发期数据保留用于解释规则和提示词的调整。
+以下命令记录了当时在 Task 6 提交上的复跑。基础与自愈用例各跑两轮，每轮保存 run ID、Git commit、提示词和工具定义摘要及汇总表。上述开发期数据保留用于解释规则和提示词的调整。
 
 ```sh
 git status --short

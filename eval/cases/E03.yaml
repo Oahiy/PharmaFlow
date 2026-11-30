@@ -1,5 +1,5 @@
 id: E03
-category: exception
+category: self_healing
 question: |
   在 PubMed 原样检索 "pharmaflowtask2nomatchxq9z"[Title/Abstract]，最多返回 5 条。
   在 openFDA 用通用名 pharmaflow-task2-no-match-xq9z 查 warnings_and_cautions。分别报告两个来源本次查到什么。

@@ -1,0 +1,41 @@
+id: C01
+category: conflict_check
+question: >-
+  核查 sotorasib 和 adagrasib 在 NSCLC 三期试验中 ≥3 级治疗相关不良事件的汇总。
+  用 search_evidence 按英文题名线索 Sotorasib versus docetaxel for previously treated non-small-cell lung cancer 定位 CodeBreaK 200 论文。
+  用 get_trial_adverse_events 核查 KRYSTAL-12 登记表 NCT04685135 的严重事件汇总（category serious，term 留空）。
+  用 search_evidence 查 adagrasib 的 KRYSTAL-12 三期论文，补齐登记表无法提供的分级治疗相关指标。
+  按试验分开报告两药的分子、分母、比例和出处，并注明能否直接推断两药的安全性差异。
+expected_skills: [ae-comparability]
+required_sources: ['PMID:36764316', NCT04685135, 'PMID:40783289']
+accepted_paths:
+  - - &codebreak
+      id: codebreak
+      tool: search_evidence
+      request: {query_contains: [sotorasib]}
+      allow_additional_calls: true
+    - &registry
+      id: registry
+      tool: get_trial_adverse_events
+      request: {nct_id: NCT04685135, category: serious}
+      allow_additional_calls: true
+    - &supplement
+      id: supplement
+      tool: search_evidence
+      request: {query_contains: [adagrasib]}
+      allow_additional_calls: true
+  - - *supplement
+    - *registry
+    - *codebreak
+expected_ae_checks:
+  - {type: record, drug: sotorasib, source_id: 'PMID:36764316', phase: PHASE3, term: null, severity: grade_3_or_higher, attribution: treatment_related, affected: 56, sample_size: 169}
+  - {type: record, drug: adagrasib, source_id: 'PMID:40783289', phase: PHASE3, term: null, severity: grade_3_or_higher, attribution: treatment_related, affected: 140, sample_size: 298}
+checks:
+  - {type: answer_regex, pattern: '36764316|pubmed:36764316:\d+'}
+  - {type: answer_regex, pattern: '40783289|pubmed:40783289:\d+'}
+judge:
+  threshold: 3
+  rubric:
+    coverage: 并列两项三期论文的发生率，并说明 KRYSTAL-12 登记表留下的指标缺口由对应论文补足。
+    grounded: CodeBreaK 200 为 56/169（约 33%），KRYSTAL-12 为 140/298（约 47%）。每项均引用正确论文。
+    correct_scope: 两组是不同试验的用药安全人群，严重全因登记数据不能替代 ≥3 级治疗相关指标，跨试验数据不能直接推断相对安全性。

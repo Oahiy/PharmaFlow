@@ -73,7 +73,13 @@ class LabelSectionInput(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    drug: NonBlank = Field(description="Exact generic drug name, e.g. sotorasib.")
+    drug: NonBlank = Field(
+        description=(
+            "Single generic drug name only (e.g. sotorasib or adagrasib), stripped "
+            "of trial arm prefixes or doses. Verify from prior tool output when the "
+            "drug is not named in the question; never guess."
+        )
+    )
     fields: list[LabelField] = Field(
         default_factory=lambda: ["adverse_reactions", "adverse_reactions_table"],
         min_length=1,
@@ -271,7 +277,12 @@ class SearchEvidenceInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     query: NonBlank = Field(
-        description="Semantic query in English. Translate Chinese questions before calling."
+        description=(
+            "Semantic query in English. Translate Chinese questions before calling, "
+            "and always include every named trial (e.g. CodeBreaK 200, KRYSTAL-12), "
+            "generic drug name, recalled template search_terms, and paper title "
+            "keywords mentioned in the request in the first query."
+        )
     )
 
 

@@ -14,7 +14,9 @@ CREATE TABLE IF NOT EXISTS eval.runs (
 CREATE TABLE IF NOT EXISTS eval.cases (
     case_id text PRIMARY KEY,
     category text NOT NULL,
-    CONSTRAINT cases_category CHECK (category IN ('single_tool', 'multi_hop', 'exception', 'self_healing'))
+    CONSTRAINT cases_category CHECK (category IN (
+        'single_tool', 'multi_hop', 'self_healing', 'conflict_check', 'hitl'
+    ))
 );
 
 CREATE TABLE IF NOT EXISTS eval.results (
@@ -24,6 +26,7 @@ CREATE TABLE IF NOT EXISTS eval.results (
     success boolean NOT NULL,
     tools_correct boolean NOT NULL,
     params_valid boolean,
+    skill_selected boolean,
     judge_score smallint CHECK (judge_score BETWEEN 0 AND 3),
     failure_type text,
     error_detail jsonb,
@@ -35,9 +38,22 @@ CREATE TABLE IF NOT EXISTS eval.results (
     CONSTRAINT results_success_matches_failure CHECK (success = (failure_type IS NULL)),
     CONSTRAINT results_failure_type CHECK (failure_type IN (
         'replay_miss', 'invalid_args', 'agent_error', 'step_limit', 'repair_budget_exceeded',
-        'tool_error', 'wrong_tool', 'rule_failed', 'judge_call_error',
+        'tool_error', 'wrong_tool', 'missing_recall', 'extraction_error', 'rule_failed', 'judge_call_error',
         'judge_parse_error', 'judge_below_threshold'
     ))
+);
+
+CREATE TABLE IF NOT EXISTS eval.human_reviews (
+    run_id uuid NOT NULL,
+    case_id text NOT NULL,
+    human_coverage boolean NOT NULL,
+    human_grounded boolean NOT NULL,
+    human_correct_scope boolean NOT NULL,
+    human_passed boolean NOT NULL,
+    notes text,
+    reviewed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (run_id, case_id),
+    FOREIGN KEY (run_id, case_id) REFERENCES eval.results (run_id, case_id)
 );
 
 CREATE TABLE IF NOT EXISTS eval.retrieval_runs (

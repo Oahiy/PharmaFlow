@@ -1,5 +1,5 @@
 import csv
-from pathlib import Path
+from shutil import copyfile
 from uuid import uuid4
 
 import pytest
@@ -22,8 +22,6 @@ from sandbox.executor import PythonExecution
 from sandbox.models import SandboxError
 from sandbox.tool import create_run_python_tool
 
-SELF_HEALING_DIR = Path(CASE_DIRECTORY).with_name("cases_self_healing")
-
 
 @pytest.mark.parametrize("error", [DockerException, ConnectionError])
 def test_sandbox_connection_error_aborts_evaluation(error):
@@ -38,7 +36,11 @@ async def test_self_healing_eval_scores_only_model_attempts(
     fake_chat_model, python_call, png_bytes, tmp_path, monkeypatch, fixes, failure_type
 ):
     monkeypatch.setattr(artifacts, "ARTIFACTS_DIR", tmp_path)
-    suite = load_cases(SELF_HEALING_DIR)
+    healing_dir = tmp_path / "healing_cases"
+    healing_dir.mkdir()
+    for case_id in ("H01", "H02", "H03"):
+        copyfile(CASE_DIRECTORY / f"{case_id}.yaml", healing_dir / f"{case_id}.yaml")
+    suite = load_cases(healing_dir)
     case = next(c for c in suite.cases if c.id == "H01")
     assert suite.sha256 != load_cases().sha256
     executed = []
@@ -97,7 +99,7 @@ async def test_self_healing_eval_scores_only_model_attempts(
 
 
 def test_only_dataset_ids_are_declared_as_python_argument_constraints():
-    case = next(c for c in load_cases(SELF_HEALING_DIR).cases if c.id == "H01")
+    case = next(c for c in load_cases().cases if c.id == "H01")
     (step,) = case.accepted_paths[0]
     assert step.normalized_request == {"dataset_ids": ["candidates"]}
 
@@ -141,7 +143,7 @@ async def test_h01_scores_diagnostics_within_three_executions(
     attempts,
 ):
     monkeypatch.setattr(artifacts, "ARTIFACTS_DIR", tmp_path)
-    case = next(c for c in load_cases(SELF_HEALING_DIR).cases if c.id == "H01")
+    case = next(c for c in load_cases().cases if c.id == "H01")
     stdout = "rows=50\nmin_ic50_nm=1.70\n"
     columns = "['molecule_chembl_id', 'name', 'ic50_nm']\n"
 
@@ -180,7 +182,7 @@ async def test_h01_scores_diagnostics_within_three_executions(
 
 
 def test_self_healing_model_step_limit_has_its_own_failure_type(python_call):
-    case = next(c for c in load_cases(SELF_HEALING_DIR).cases if c.id == "H01")
+    case = next(c for c in load_cases().cases if c.id == "H01")
     result = score_case(
         case,
         [
@@ -204,7 +206,7 @@ def test_self_healing_model_step_limit_has_its_own_failure_type(python_call):
 async def test_h02_requires_genuine_timeout_then_scores_repair(
     fake_chat_model, python_call, kind
 ):
-    case = next(c for c in load_cases(SELF_HEALING_DIR).cases if c.id == "H02")
+    case = next(c for c in load_cases().cases if c.id == "H02")
     calls = []
 
     def execute(request, call_id):
@@ -242,7 +244,7 @@ async def test_h02_requires_genuine_timeout_then_scores_repair(
 async def test_h03_repairs_real_property_export_using_its_runtime_id(
     fake_chat_model, python_call, tmp_path, png_bytes, monkeypatch, use_exported_id
 ):
-    case = next(c for c in load_cases(SELF_HEALING_DIR).cases if c.id == "H03")
+    case = next(c for c in load_cases().cases if c.id == "H03")
     monkeypatch.setenv("UPLOAD_DIR", str(tmp_path / "datasets"))
     monkeypatch.setattr(artifacts, "ARTIFACTS_DIR", tmp_path / "artifacts")
     exports = []
@@ -323,7 +325,7 @@ async def test_h03_repairs_real_property_export_using_its_runtime_id(
 def test_h03_stdout_checks_ranked_rows_and_accepts_status_line(
     python_call, extra_line, top_qed, failure
 ):
-    case = next(c for c in load_cases(SELF_HEALING_DIR).cases if c.id == "H03")
+    case = next(c for c in load_cases().cases if c.id == "H03")
     dataset_id = "upload_derived"
     case = case.bind_property_export(dataset_id)
     rows = [

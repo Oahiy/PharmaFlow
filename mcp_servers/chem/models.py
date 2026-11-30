@@ -152,6 +152,11 @@ class DruglikeMolecule(MoleculeRecord):
 
 
 class DruglikeResult(BaseModel):
-    """One screening result or parse error for each input molecule."""
+    """Summary counts and one screening result or parse error for each input molecule."""
 
+    total_count: int = Field(ge=0, description="Total number of input rows in results.")
+    passed_count: int = Field(
+        ge=0,
+        description="Exact number of molecules with passes_filter=true (passes Lipinski and zero PAINS alerts).",
+    )
     results: list[DruglikeMolecule | InvalidMolecule]

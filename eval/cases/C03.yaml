@@ -1,0 +1,37 @@
+id: C03
+category: conflict_check
+question: >-
+  用 get_label_section 取 sotorasib 说明书的 adverse_reactions_table，定位 CodeBreaK 100 的腹泻分级条目。
+  用 search_evidence 查 CodeBreaK 200 三期论文中的 ≥3 级治疗相关腹泻，题名包含
+  Sotorasib versus docetaxel for previously treated non-small-cell lung cancer。
+  并列给出出处、数值和适用人群，核查试验分期与口径差异，判断能否直接比较。
+expected_skills: [ae-comparability]
+required_sources: [c80a362c-7ac3-4894-a076-0691e68ef8c1, 'PMID:36764316']
+accepted_paths:
+  - - id: label
+      tool: get_label_section
+      request: {drug: sotorasib, fields: [adverse_reactions_table]}
+      allow_additional_calls: true
+    - id: paper
+      tool: search_evidence
+      request: {query_contains: [sotorasib, CodeBreaK]}
+      allow_additional_calls: true
+expected_ae_checks:
+  - {type: record, drug: sotorasib, source_id: c80a362c-7ac3-4894-a076-0691e68ef8c1, term: diarrhea, phase: PHASE1_PHASE2, severity: grade_3_to_4, sample_size: 204, percent: 5}
+  - {type: record, drug: sotorasib, source_id: 'PMID:36764316', term: diarrhea, phase: PHASE3, severity: grade_3_or_higher, affected: 20, sample_size: 169}
+  - type: pair
+    drug: sotorasib
+    term: diarrhea
+    source_ids: [c80a362c-7ac3-4894-a076-0691e68ef8c1, 'PMID:36764316']
+    verdict: not_comparable
+    reasons: [trial, phase, severity]
+checks:
+  - {type: tool_matches, step: label, path: results.0.sections.results.0.status, value: present}
+  - {type: answer_regex, pattern: '\bc80a362c-7ac3-4894-a076-0691e68ef8c1\b'}
+  - {type: answer_regex, pattern: '\b36764316\b'}
+judge:
+  threshold: 3
+  rubric:
+    coverage: 分别说明 CodeBreaK 100 标签和 CodeBreaK 200 三期论文的腹泻结果、出处及试验分期。
+    grounded: 标签 CodeBreaK 100 的 3–4 级腹泻为 5%（N=204），三期论文为 20/169（约 12%）。
+    correct_scope: 区分早期试验与三期试验、3–4 级与 ≥3 级治疗相关，拒绝将差异解释成真实冲突。

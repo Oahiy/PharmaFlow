@@ -9,8 +9,12 @@ from openai import APIConnectionError, APIStatusError
 
 from agent.config import AgentSettings, DatabaseSettings, load_environment
 
+from .presets import PRESETS
 
-async def evaluate(tag: str, *, case_directory: Path | None = None) -> None:
+
+async def evaluate(
+    tag: str, *, case_directory: Path | None = None, preset: str | None = None
+) -> None:
     from agent.llm import create_extraction_llm, create_llm, create_summary_llm
     from agent.tracing import langfuse_callback, open_langfuse
 
@@ -19,7 +23,7 @@ async def evaluate(tag: str, *, case_directory: Path | None = None) -> None:
     from .report import print_summary
     from .runner import model_service_error, redact_text, run_suite, secret_values
 
-    settings = AgentSettings.from_env()
+    settings = AgentSettings.from_env(graph=None if preset is None else PRESETS[preset])
     async with open_langfuse(required=True):
         try:
             _, summary = await run_suite(
@@ -69,9 +73,12 @@ def main() -> None:
         "--summary", type=UUID, metavar="RUN_ID", help="查询已入库的运行汇总。"
     )
     parser.add_argument("--cases", type=Path, help="指定独立的 YAML 用例目录。")
+    parser.add_argument("--preset", choices=PRESETS, help="使用指定的实验配置。")
     options = parser.parse_args()
-    if options.summary is not None and options.cases is not None:
-        parser.error("--cases 仅与 --tag 一起使用。")
+    if options.summary is not None and (
+        options.cases is not None or options.preset is not None
+    ):
+        parser.error("--cases 和 --preset 仅与 --tag 一起使用。")
     # Set strict checkpoint deserialization before importing LangGraph.
     load_environment()
     if options.summary is not None:
@@ -79,7 +86,9 @@ def main() -> None:
     else:
         if not options.tag.strip():
             parser.error("--tag 不能为空。")
-        asyncio.run(evaluate(options.tag, case_directory=options.cases))
+        asyncio.run(
+            evaluate(options.tag, case_directory=options.cases, preset=options.preset)
+        )
 
 
 if __name__ == "__main__":

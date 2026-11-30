@@ -6,17 +6,22 @@ import yaml
 from eval.cases import CASE_DIRECTORY, EvalCase, load_cases
 
 
-def test_load_all_baseline_cases():
+def test_load_all_cases():
     cases = load_cases().cases
     assert {case.id for case in cases} == {
-        *(f"S{i:02}" for i in range(1, 7)),
-        *(f"M{i:02}" for i in range(1, 4)),
+        *(f"S{i:02}" for i in range(1, 9)),
+        *(f"M{i:02}" for i in range(1, 9)),
         *(f"E{i:02}" for i in range(1, 4)),
+        *(f"H{i:02}" for i in range(1, 4)),
+        *(f"C{i:02}" for i in range(1, 6)),
+        *(f"A{i:02}" for i in range(1, 4)),
     }
     assert Counter(case.category for case in cases) == {
-        "single_tool": 6,
-        "multi_hop": 3,
-        "exception": 3,
+        "single_tool": 8,
+        "multi_hop": 8,
+        "self_healing": 6,
+        "conflict_check": 5,
+        "hitl": 3,
     }
 
 

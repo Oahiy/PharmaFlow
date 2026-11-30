@@ -155,12 +155,12 @@ class AgentSettings(DatabaseSettings):
         return self.llm.for_extraction(self.cheap_model)
 
     @classmethod
-    def from_env(cls) -> Self:
+    def from_env(cls, *, graph: GraphSettings | None = None) -> Self:
         return cls.model_validate(
             {
                 "database_url": os.getenv("DATABASE_URL"),
                 "llm": LLMSettings.from_env(),
-                "graph": GraphSettings.from_env(),
+                "graph": GraphSettings.from_env() if graph is None else graph,
                 "cheap_model": os.getenv("LLM_CHEAP_MODEL"),
             }
         )

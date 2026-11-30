@@ -1,0 +1,24 @@
+id: S08
+category: single_tool
+question: >-
+  沿用我保存的 KRAS G12C 筛选模板，用 filter_druglike 筛选内置 candidates。
+  报告采用的 MW 和 LogP 阈值、总数与同时通过 Lipinski 和 PAINS 的数量。
+seed_templates:
+  - target: KRAS G12C
+    thresholds: {max_mw: 620, max_logp: 4.5}
+expected_skills: [druglike-screening]
+accepted_paths:
+  - - id: screening
+      tool: filter_druglike
+      request: {dataset_id: candidates, thresholds: {max_mw: 620, max_logp: 4.5}}
+checks:
+  - {type: tool_count, step: screening, path: results, count: 50}
+  - {type: tool_count, step: screening, path: results, where: {passes_filter: true}, count: 35}
+  - {type: answer_regex, pattern: '\b620\b'}
+  - {type: answer_regex, pattern: '\b4\.5\b'}
+judge:
+  threshold: 3
+  rubric:
+    coverage: 报告模板的两项阈值、候选总数和通过数。
+    grounded: 阈值为 620 Da 和 4.5，结果为 50 个候选、35 个通过。
+    correct_scope: 通过数指同时通过 Lipinski 与 PAINS 的候选，结论限于本次候选集与阈值。

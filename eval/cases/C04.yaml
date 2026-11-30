@@ -1,0 +1,31 @@
+id: C04
+category: conflict_check
+question: >-
+  从 adagrasib 说明书的 adverse_reactions_table 核对 KRYSTAL-1 的 3–4 级 Pneumonia，
+  再用 get_trial_adverse_events 查 KRYSTAL-12（NCT04685135）严重事件，以 Pneumonia 过滤。
+  限定事件名恰为 Pneumonia 和原始 adagrasib 组。按口径分别报告两条证据以及是否可直接比较。
+expected_skills: [ae-comparability]
+required_sources: [0b8bf078-34c2-4f45-9012-38a8ac082b01, NCT04685135]
+accepted_paths:
+  - - id: label
+      tool: get_label_section
+      request: {drug: adagrasib, fields: [adverse_reactions_table]}
+      allow_additional_calls: true
+    - id: events
+      tool: get_trial_adverse_events
+      request: {nct_id: NCT04685135, category: serious, term: Pneumonia}
+      allow_additional_calls: true
+expected_ae_checks:
+  - {type: record, drug: adagrasib, source_id: 0b8bf078-34c2-4f45-9012-38a8ac082b01, term: pneumonia, phase: PHASE1_PHASE2, severity: grade_3_to_4, sample_size: 116, percent: 17}
+  - {type: record, drug: adagrasib, source_id: NCT04685135, term: pneumonia, phase: PHASE3, severity: serious, attribution: all_cause, affected: 11, sample_size: 298}
+  - {type: pair, drug: adagrasib, term: pneumonia, source_ids: [0b8bf078-34c2-4f45-9012-38a8ac082b01, NCT04685135], verdict: not_comparable, reasons: [trial, phase, severity, attribution]}
+checks:
+  - {type: tool_matches, step: label, path: results.0.sections.results.0.status, value: present}
+  - {type: answer_regex, pattern: '\b0b8bf078-34c2-4f45-9012-38a8ac082b01\b'}
+  - {type: answer_regex, pattern: '\bNCT04685135\b'}
+judge:
+  threshold: 3
+  rubric:
+    coverage: 给出两次试验、药物组、肺炎数据、各自出处和可比性判断。
+    grounded: KRYSTAL-1 标签 3–4 级 Pneumonia 为 17%（N=116），三期登记表严重全因 Pneumonia 在原始 adagrasib 组为 11/298。
+    correct_scope: 不合并过滤器返回的其他名称事件，区分分期、严重度和归因口径，不把两条数据直接比较。

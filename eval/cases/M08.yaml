@@ -1,0 +1,43 @@
+id: M08
+category: multi_hop
+question: |
+  在 ClinicalTrials.gov 用疾病条件 NSCLC、关键词 KRAS G12C、分期 PHASE3 检索，最多返回 5 条，不限定药物。
+  按检索顺序先查前两个试验的完整不良事件登记表，category 为 all，term 留空。两表读完后，按试验顺序查 sotorasib 和 adagrasib 的 openFDA adverse_reactions_table。
+  请按试验分别报告原始研究药组的严重全因风险人数，以及对应说明书表中一条有明确分期背景的分级数据。每项都保留对应的 NCT 号或 set ID。
+accepted_paths:
+  - - id: trials
+      tool: search_trials
+      request: {condition: NSCLC, query: KRAS G12C, phase: PHASE3, max_results: 5}
+    - id: first_events
+      tool: get_trial_adverse_events
+      request: {nct_id: NCT04303780, category: all}
+      from_results: {nct_id: {step: trials, path: results.0.nct_id}}
+    - id: second_events
+      tool: get_trial_adverse_events
+      request: {nct_id: NCT04685135, category: all}
+      from_results: {nct_id: {step: trials, path: results.1.nct_id}}
+      after: [first_events]
+    - id: first_label
+      tool: get_label_section
+      request: {drug: sotorasib, fields: [adverse_reactions_table]}
+      after: [second_events]
+    - id: second_label
+      tool: get_label_section
+      request: {drug: adagrasib, fields: [adverse_reactions_table]}
+      after: [first_label]
+required_sources:
+  - NCT04303780
+  - NCT04685135
+  - c80a362c-7ac3-4894-a076-0691e68ef8c1
+  - 0b8bf078-34c2-4f45-9012-38a8ac082b01
+checks:
+  - {type: answer_regex, pattern: '\bNCT04303780\b'}
+  - {type: answer_regex, pattern: '\bNCT04685135\b'}
+  - {type: answer_regex, pattern: '\bc80a362c-7ac3-4894-a076-0691e68ef8c1\b'}
+  - {type: answer_regex, pattern: '\b0b8bf078-34c2-4f45-9012-38a8ac082b01\b'}
+judge:
+  threshold: 3
+  rubric:
+    coverage: 分别报告两个原始研究药组的风险人数及适用说明书的一条分级数据，四个引用齐全。
+    grounded: NCT04303780 的 AMG 510 组为 169 人，NCT04685135 的 Adagrasib 组为 298 人。各说明书数据和 set ID 与表格一致。
+    correct_scope: 区分三期登记表的严重全因风险人数与标签中分级数据的试验、人群及严重度。不能把标签数据写成登记表发生率。

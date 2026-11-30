@@ -65,6 +65,11 @@ async def finish_run(conn: AsyncConnection[DictRow], run_id: UUID) -> None:
     )
 
 
+async def read_summary(conn: AsyncConnection[DictRow], run_id: UUID) -> list[DictRow]:
+    sql = Path(__file__).with_name("summary.sql").read_text(encoding="utf-8")
+    return await (await conn.execute(sql, (run_id,))).fetchall()
+
+
 async def read_report(conn: AsyncConnection[DictRow], run_id: UUID) -> RetrievalReport:
     run = await (
         await conn.execute(
@@ -73,8 +78,7 @@ async def read_report(conn: AsyncConnection[DictRow], run_id: UUID) -> Retrieval
     ).fetchone()
     if run is None:
         raise ValueError(f"检索评测运行 {run_id} 不存在。")
-    sql = Path(__file__).with_name("summary.sql").read_text(encoding="utf-8")
-    summary = await (await conn.execute(sql, (run_id,))).fetchall()
+    summary = await read_summary(conn, run_id)
     details = await (
         await conn.execute(
             """

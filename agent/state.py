@@ -62,14 +62,32 @@ class Plan(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    tasks: list[Subtask]
+    tasks: list[Subtask] = Field(
+        description=(
+            "Subtasks launched concurrently in the same superstep; workers cannot "
+            "see each other's outputs. Never split dependent steps (e.g. querying a "
+            "trial's AE table to discover the generic drug name before calling "
+            "get_label_section, or discovering NCT IDs before querying AE tables) "
+            "or user-ordered sequences ('after reading...', 'in trial order...') "
+            "into separate subtasks; merge them into one subtask with all required "
+            "tools. Prefer a single lit subtask for one clinical-safety question."
+        )
+    )
     ae_query: AEQuery | None = Field(
         default=None,
         description=(
-            "Required for assessing adverse-event rates of one or more drugs named "
-            "by the user, including registry-only checks with known NCT IDs. "
-            "Omit for reporting requested group counts, source-table lookup, or "
-            "tool chains that must discover the drug first."
+            "Enables structured AE rate extraction and comparability/conflict "
+            "checking over PubMed abstracts, ClinicalTrials.gov AE tables, and "
+            "label adverse_reactions_table. MUST be populated (even when specific "
+            "tools are named) whenever the user names one or more drugs and asks "
+            "to verify/calculate an AE rate or assess cross-source comparability "
+            "or conflicts. Use only user-requested English AE terms (never expand "
+            "synonyms; use [] for overall/summary AE rates), and leave phase, "
+            "severity, or attribution null when compared sources differ on that "
+            "dimension. MUST be null when only searching narrative label warning "
+            "prose (e.g. warnings_and_cautions subgroups), when starting with "
+            "trial/drug discovery without rate/comparability assessment, or for "
+            "non-AE tasks."
         ),
     )
 

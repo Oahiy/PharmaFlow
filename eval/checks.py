@@ -5,7 +5,14 @@ from unicodedata import normalize
 
 from pydantic import JsonValue
 
+from agent.evidence.models import AEComparison
+from mcp_servers.lit.vocabulary import canonical_drug, term_key
+
 from .cases import (
+    AECheck,
+    AEGapCheck,
+    AEPairCheck,
+    AERecordCheck,
     AnswerNumber,
     AnswerRegex,
     AnswerSequence,
@@ -120,3 +127,38 @@ def check_rules(
         if detail is not None:
             failures.append({"rule": rule.model_dump(mode="json"), "detail": detail})
     return failures
+
+
+def check_ae(rule: AECheck, comparison: AEComparison | None) -> bool:
+    if comparison is None:
+        return False
+    drug = canonical_drug(rule.drug)
+    term = None if rule.term is None else term_key(rule.term)
+    match rule:
+        case AERecordCheck():
+            fields = rule.model_dump(
+                mode="json", exclude_unset=True, exclude={"type", "drug", "term"}
+            )
+            return any(
+                record.drug == drug
+                and ("term" not in rule.model_fields_set or record.term_key == term)
+                and matches_value(record.model_dump(mode="json"), fields)
+                for record in comparison.records
+            )
+        case AEGapCheck():
+            return any(
+                gap.drug == drug and gap.term_key == term for gap in comparison.gaps
+            )
+        case AEPairCheck():
+            sources = {
+                record.evidence_id: record.source_id for record in comparison.records
+            }
+            return any(
+                pair.drug == drug
+                and pair.term_key == term
+                and pair.verdict == rule.verdict
+                and {sources[pair.left_id], sources[pair.right_id]}
+                == set(rule.source_ids)
+                and set(rule.reasons).issubset(pair.reasons)
+                for pair in comparison.pairs
+            )

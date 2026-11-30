@@ -6,7 +6,7 @@ from uuid import UUID
 
 from pydantic import JsonValue
 
-Category = Literal["single_tool", "multi_hop", "exception", "self_healing"]
+Category = Literal["single_tool", "multi_hop", "self_healing", "conflict_check", "hitl"]
 FailureType = Literal[
     "replay_miss",
     "invalid_args",
@@ -15,6 +15,8 @@ FailureType = Literal[
     "repair_budget_exceeded",
     "tool_error",
     "wrong_tool",
+    "missing_recall",
+    "extraction_error",
     "rule_failed",
     "judge_call_error",
     "judge_parse_error",
@@ -31,6 +33,7 @@ class CaseResult:
     params_valid: bool | None
     input_tokens: int | None
     elapsed_ms: int
+    skill_selected: bool | None = None
     judge_score: int | None = None
     failure_type: FailureType | None = None
     error_detail: dict[str, JsonValue] | None = None

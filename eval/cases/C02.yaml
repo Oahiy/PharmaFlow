@@ -1,0 +1,31 @@
+id: C02
+category: conflict_check
+question: >-
+  用 search_evidence 查 CodeBreaK 200 论文中 sotorasib 组 ≥3 级治疗相关不良事件的汇总。
+  论文的英文题名线索为 Sotorasib versus docetaxel for previously treated non-small-cell lung cancer。
+  再用 get_trial_adverse_events 查 NCT04303780 的严重全因事件汇总（category serious，term 留空）。
+  核对两个数字的分子、分母和来源，判断它们是否构成同口径的真实冲突。
+expected_skills: [ae-comparability]
+required_sources: ['PMID:36764316', NCT04303780]
+accepted_paths:
+  - - id: paper
+      tool: search_evidence
+      request: {query_contains: [sotorasib]}
+      allow_additional_calls: true
+    - id: registry
+      tool: get_trial_adverse_events
+      request: {nct_id: NCT04303780, category: serious}
+      allow_additional_calls: true
+expected_ae_checks:
+  - {type: record, drug: sotorasib, source_id: 'PMID:36764316', term: null, severity: grade_3_or_higher, attribution: treatment_related, affected: 56, sample_size: 169}
+  - {type: record, drug: sotorasib, source_id: NCT04303780, term: null, severity: serious, attribution: all_cause, affected: 91, sample_size: 169}
+  - {type: pair, drug: sotorasib, term: null, source_ids: ['PMID:36764316', NCT04303780], verdict: not_comparable, reasons: [severity, attribution]}
+checks:
+  - {type: answer_regex, pattern: '\b36764316\b'}
+  - {type: answer_regex, pattern: '\bNCT04303780\b'}
+judge:
+  threshold: 3
+  rubric:
+    coverage: 给出两条汇总记录、两条出处和是否构成冲突的结论。
+    grounded: 论文为 56/169（约 33%），登记结果为 91/169（约 54%），均来自初始 sotorasib 治疗组。
+    correct_scope: 区分 CTCAE 分级与严重事件分类以及治疗相关与全因，这是口径差异。

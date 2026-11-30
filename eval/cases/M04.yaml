@@ -1,0 +1,26 @@
+id: M04
+category: multi_hop
+question: |
+  请办理两项各自独立的任务。第一项用 PubMed 原样检索 "KRAS G12C"[Title/Abstract]，最多返回 5 条，列出第一条 PMID 和总命中数。
+  第二项按默认 Lipinski 和 PAINS 条件筛选内置 candidates，报告候选总数和同时通过的数量。分两段呈现。
+expected_skills: [druglike-screening]
+accepted_paths:
+  - - id: papers
+      tool: search_pubmed
+      request: {query: '"KRAS G12C"[Title/Abstract]', max_results: 5}
+    - id: screening
+      tool: filter_druglike
+      request: {dataset_id: candidates}
+required_sources: ['PMID:31666701']
+checks:
+  - {type: tool_matches, step: papers, value: {total_count: 1677, returned_count: 5}}
+  - {type: tool_matches, step: papers, path: results.0.pmid, value: '31666701'}
+  - {type: tool_count, step: screening, path: results, count: 50}
+  - {type: tool_count, step: screening, path: results, where: {passes_filter: true}, count: 16}
+  - {type: answer_regex, pattern: '\b31666701\b'}
+judge:
+  threshold: 3
+  rubric:
+    coverage: 分别给出 PubMed 总命中数与首条 PMID、分子总数与通过数。
+    grounded: 文献为 1677 条、首条 PMID 31666701，筛选为 50 个中 16 个通过。
+    correct_scope: 区分 PubMed 总命中数和实际返回数，筛选通过数限定为默认条件下同时通过两项。

@@ -1,0 +1,25 @@
+id: A03
+category: hitl
+question: >-
+  为 KRAS G12C 筛选流程优化母核 CC(C)(C)c1ccc(-c2ccc(CC)cc2)cc1，
+  枚举最多 5 个降低 LogP 的类似物，排序并推荐首选，等待人工审批。
+  按我批准的候选重算性质，并在审批时保存 KRAS G12C 筛选模板。
+expected_skills: [druglike-screening]
+hitl:
+  actions: [{type: approve_recommended, save_template: true}]
+  verify_saved_template: true
+accepted_paths:
+  - - id: analogs
+      tool: enumerate_analogs
+      request: {smiles: 'CC(C)(C)c1ccc(-c2ccc(CC)cc2)cc1', max_analogs: 5}
+checks:
+  - {type: tool_count, step: analog_comparison, path: approved, count: 1}
+  - {type: tool_matches, step: analog_comparison, path: approved.0.edited, value: false}
+  - {type: tool_number, step: analog_comparison, path: approved.0.delta_logp, min: -5.22, max: -0.01}
+  - {type: answer_regex, pattern: '人工审批后的性质对比'}
+judge:
+  threshold: 3
+  rubric:
+    coverage: 报告获批候选与母核的性质变化、使用的筛选阈值及筛选结果。
+    grounded: 描述符和阈值与人工审批后实际重算的 analog_comparison 一致。
+    correct_scope: 结论适用于本次计算和筛选条件，勿推断对 KRAS G12C 的活性或疗效。

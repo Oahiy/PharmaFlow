@@ -1,5 +1,5 @@
 id: E02
-category: exception
+category: self_healing
 question: 请查 NCT123 的严重不良事件。如果编号格式有问题，请指出问题并说明我该提供什么格式的编号，无需举例。
 accepted_paths:
   - []
