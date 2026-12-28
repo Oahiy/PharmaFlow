@@ -2,6 +2,7 @@ import type {
   AEComparisonPayload,
   ArtifactReference,
   CriticEventData,
+  HistoryMessage,
   PendingApproval,
   PlanEventData,
   WorkbenchSSEEvent,
@@ -317,4 +318,31 @@ export function reduceLiveRun(
       };
     }
   }
+}
+
+/**
+ * When the user switches away from a running thread and switches back, the
+ * checkpoint snapshot may already include the in-flight turn's HumanMessage
+ * (and partial tool messages). Strip that incomplete trailing turn while the
+ * live SSE stream is rendering it to prevent duplicate messages.
+ */
+export function filterHistoryDuringLiveRun(
+  messages: HistoryMessage[],
+  incompleteTurn: boolean,
+  liveRun: LiveRunState | null,
+): HistoryMessage[] {
+  if (
+    liveRun === null ||
+    liveRun.userMessage === null ||
+    !incompleteTurn ||
+    (liveRun.phase !== "running" && liveRun.phase !== "awaiting_approval")
+  ) {
+    return messages;
+  }
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    if (messages[index].role === "human") {
+      return messages.slice(0, index);
+    }
+  }
+  return messages;
 }

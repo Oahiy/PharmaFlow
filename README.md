@@ -8,7 +8,7 @@
 | **候选分子类药性筛选** | 上传含 `smiles` 列的化合物 CSV；由 `chem-mcp`（RDKit）确定性计算描述符并执行可配置 Lipinski 与 PAINS 过滤，开放式排序、统计与作图由一次性受限 Docker 沙盒执行并支持按错误类型自愈。 |
 | **人工审批下的分子改造** | RDKit 按预定义反应 SMARTS 枚举降 LogP 类似物，模型负责排序与化学性质权衡说明；通过子图级 `interrupt()` 暂停等待人工勾选或编辑 SMILES，恢复后重算性质并将确认的筛选模板持久化至长期记忆。 |
 
-**技术栈**：Python 3.12 · LangGraph · FastMCP（stdio / Streamable HTTP）· RDKit · Qdrant + FastEmbed · PostgreSQL（Checkpointer / Store / Eval SQL）· Docker SDK Sandbox · FastAPI + SSE · Streamlit · Langfuse Cloud
+**技术栈**：Python 3.12 · LangGraph · FastMCP（stdio / Streamable HTTP）· RDKit · Qdrant + FastEmbed · PostgreSQL（Checkpointer / Store / Eval SQL）· Docker SDK Sandbox · FastAPI + SSE · React 19 + TypeScript + Vite + Tailwind CSS + Nginx · Langfuse Cloud
 
 文档导航：[评测手册](docs/eval.md) · [评测报告](eval/report.md) · [lit-mcp 说明](docs/lit-mcp.md) · [chem-mcp 说明](docs/chem-mcp.md)
 
@@ -20,12 +20,12 @@
 
 ```mermaid
 flowchart LR
-    Browser["浏览器"] --> UI
+    Browser["浏览器"] --> WEB
     subgraph Compose["Docker Compose 内网"]
-        UI["ui · Streamlit<br/>流式状态 / st.dataframe / 审批表单"] -->|"HTTP + SSE"| API["api · FastAPI + LangGraph<br/>编排 / 技能加载 / 沙盒调度"]
+        WEB["web · React + Nginx<br/>三栏科研工作台 / 2D 分子卡片 / 森林图 / 审批台"] -->|"同源反代 HTTP + SSE"| API["api · FastAPI + LangGraph<br/>编排 / 技能加载 / RDKit SVG / 沙盒调度"]
         API -->|"长期 Streamable HTTP 会话"| Lit["lit-mcp<br/>文献 / 试验 / 说明书 / 混合检索"]
         API -->|"长期 Streamable HTTP 会话"| Chem["chem-mcp<br/>RDKit 性质 / 筛选 / 类似物枚举"]
-        API -->|"检查点与长期记忆模板"| PG[("PostgreSQL 16")]
+        API -->|"检查点、会话目录与长期记忆模板"| PG[("PostgreSQL 16")]
         Lit -->|"Dense + BM25 + RRF"| QD[("Qdrant")]
     end
     Lit --> Sources["PubMed · ClinicalTrials.gov · openFDA"]
@@ -109,7 +109,7 @@ docker compose up --build
 - 镜像构建阶段会自动安装锁定依赖并将 3 个 FastEmbed 模型预置到 `lit-mcp` 镜像内，容器启动无需再次联网下载模型。
 - `lit-mcp` 首次启动时会自动从随仓库提供的语料构建 Qdrant `kras_evidence` 索引；后续启动则直接执行语料 SHA-256、模型名称与点数的严格校验。
 - API 在后台对两个长期 MCP 会话探活。运行时失效后，`/health` 和会话入口在进程退出前返回 HTTP 503，API 以非 0 状态退出。MCP 和 API 容器使用不限重启次数的 `on-failure` 策略，API 启动时重新建立会话和连接池。恢复期间正在执行的请求可能中断，已入库的会话和待审批状态可继续读取。
-- 6 个服务（`postgres`、`qdrant`、`lit-mcp`、`chem-mcp`、`api`、`ui`）全部健康后，打开浏览器访问 Streamlit 界面：`http://127.0.0.1:8501`（API 地址为 `http://127.0.0.1:8000`）。
+- 6 个服务（`postgres`、`qdrant`、`lit-mcp`、`chem-mcp`、`api`、`web`）全部健康后，打开浏览器访问 Web 科研工作台：`http://127.0.0.1:8080`（API 地址为 `http://127.0.0.1:8000`）。
 
 ### 三大核心场景交互演示
 
@@ -117,21 +117,21 @@ docker compose up --build
 
 > 核查 sotorasib 和 adagrasib 在 NSCLC 三期试验中 ≥3 级治疗相关不良事件的汇总。请在本地证据库查询 CodeBreaK 200 和 KRYSTAL-12 论文，并核对 KRYSTAL-12 登记表 NCT04685135 的严重事件汇总。分开列出两项试验的分子、分母、比例和出处，说明跨试验比较的局限。
 
-展开上方状态栏可实时查看 `Planner` 派发、`search_evidence` 与 `get_trial_adverse_events` 调用；最终回答以交互式 `st.dataframe` 渲染不良事件对比表，自动区分 ClinicalTrials.gov 全因严重事件与论文 CTCAE ≥3 级治疗相关口径，并注明非头对头试验仅作参考。
+展开对话流中的多智能体执行时间轴可实时查看 `Planner` 派发、`search_evidence` 与 `get_trial_adverse_events` 调用及 `Critic` 核查状态；右侧「证据溯源」工作台同步呈现 **Wilson 95% 置信区间森林图** 与跨源口径对比表，点击回答中的任意 `PMID` / `NCT` / `pubmed:*` 溯源胶囊即可展开带数值高亮的原文逐字引句抽屉。
 
 #### 演示代码自愈与图表
 
-点击侧栏「新建会话」，上传仓库自带的 [data/candidates.csv](data/candidates.csv)（50 个 ChEMBL KRAS G12C 候选分子）：
+点击左栏「新建分析会话」，在「数据集」面板拖拽上传 CSV 或直接绑定内置 [data/candidates.csv](data/candidates.csv)（50 个 ChEMBL KRAS G12C 候选分子），可同步在右栏分页预览数据表：
 
 > 用默认 Lipinski 和 PAINS 条件筛选本轮上传的数据集，列出通过数。然后用 export_properties 导出性质，把派生数据集 ID 传给 run_python，按 QED 降序取前 10，画 MW–LogP 散点图，保存到 /work/output/mw-logp.png。
 
-执行详情会以表格展示筛选结果，答复下方内联渲染沙盒生成的散点图（刷新页面后仍可从会话历史按产物 UUID 读取）。如需观察自动自愈过程，可在提问中指定首次脚本读取大写列名 `data["QED"]`，Agent 捕获沙盒 `KeyError` traceback 后会自动修正为派生表中的小写列名 `qed` 并重新出图。
+右侧「分子沙盒」工作台提供 **RDKit 2D 分子结构卡片网格**与**多列排序筛选表**一键切换（支持点击放大查看单分子描述符与导出 CSV），并可在「沙盒代码与图表」视图查看 `run_python` 自愈轨迹与全屏灯箱放大下载散点图。如需观察自动自愈过程，可在提问中指定首次脚本读取大写列名 `data["QED"]`，Agent 捕获沙盒 `KeyError` traceback 后会自动修正为派生表中的小写列名 `qed` 并重新出图。
 
 #### 演示分子审批与恢复
 
 > 为示例高 LogP 母核 CC(C)(C)c1ccc(-c2ccc(CC)cc2)cc1 枚举最多 5 个 LogP 更低的类似物并排序。等我确认实际 SMILES 后再计算性质和类药性，给出前后对比。
 
-工作流会在 `MolAnalyst` 子图的 `approve_analogs` 节点暂停，界面上方用 `st.dataframe` 展示母核与候选类似物的描述符、ΔLogP、PAINS 警示及推荐标记。勾选任一候选并将其 SMILES 手动编辑为 `COc1ccc(-c2ccc(O)cc2)cc1`，按需展开并勾选「保存为筛选模板」（如将 KRAS G12C 的 `max_mw` 调为 `620`）后提交：系统随即恢复执行、校验编辑后的 SMILES 并输出改造前后性质对比表；在同一 `user_id` 下新建会话再次分析 KRAS G12C 时，Planner 会自动召回已保存的筛选阈值。
+工作流会在 `MolAnalyst` 子图的 `approve_analogs` 节点暂停，右侧自动切至「改造审批」工作台：并列展示母核与各候选类似物的 **RDKit 差异位点高亮 2D 结构**与 **6 维性质对比雷达图**。点击任一候选的「结构对比编辑」将 SMILES 修改为 `COc1ccc(-c2ccc(O)cc2)cc1`（250ms 实时预检合法性与 ΔLogP），按需勾选「保存为靶点长期记忆筛选模板」（如将 KRAS G12C 的 `max_mw` 调为 `620`）后提交：系统随即恢复执行并输出改造前后性质对比表；在左栏「记忆」面板可随时查看、编辑或删除已保存的靶点模板，新建会话分析 KRAS G12C 时 Planner 将自动召回并展示召回提示条。顶栏支持一键将完整会话、临床引句与分子对比表导出为 Markdown 报告。
 
 #### 演示文献和分子并行分析
 
@@ -198,8 +198,9 @@ PharmaFlow/
 ├── rag/                    # 语料拉取切块、FastEmbed 模型预下载、Qdrant 混合索引构建与重排检索
 ├── sandbox/                # 一次性受限 Python 沙盒镜像 (Dockerfile)、Docker SDK 执行器与图表产物管理
 ├── skills/                 # 符合 Agent Skills 开放规范的领域技能 (ae-comparability / druglike-screening)
-├── api/                    # FastAPI 异步入口、会话级 Postgres 咨询锁、SSE 事件流与 CSV 上传校验
-├── ui/                     # Streamlit 前端：实时节点/工具状态、st.dataframe 表格解析与 HITL 审批表单
+├── api/                    # FastAPI 异步入口、咨询锁、SSE 事件流、会话/模板/数据集 API 与 RDKit SVG 预览
+├── web/                    # React + TypeScript + Vite + Tailwind CSS 三栏科研工作台与 Nginx 生产容器
+├── ui/                     # 早期 Streamlit 轻量前端（保留以兼容既有 Python 单测）
 ├── eval/                   # 30 条任务评测集、15 条检索标注、6 组冲突样例、Judge、Postgres 建表与报告 SQL
 ├── data/                   # ChEMBL KRAS G12C 候选分子集、HTTP 录制缓存与本地证据语料分块
 ├── scripts/                # 模型结构化输出/温度兼容性探针、Docker 沙盒分段耗时基准脚本
@@ -223,11 +224,11 @@ uv run python -m rag.download_models
 uv run python -m rag.index --if-needed
 docker build -t pharmaflow-sandbox:1 sandbox
 
-# 终端 1：启动多智能体 API
-AGENT_GRAPH_MODE=multi uv run python -m api.serve
+# 终端 1：启动多智能体 API（确保 .env 或命令中已提供 LLM_CHEAP_MODEL）
+AGENT_GRAPH_MODE=multi LLM_CHEAP_MODEL=deepseek-flash uv run python -m api.serve
 
-# 终端 2：启动 Streamlit 前端
-uv run streamlit run ui/app.py
+# 终端 2：安装依赖并启动 Web 科研工作台（http://127.0.0.1:8080）
+cd web && npm install && npm run dev
 ```
 
 ### 代码检查、测试与评测命令

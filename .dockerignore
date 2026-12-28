@@ -12,6 +12,8 @@ docs/resume.md
 data/uploads
 data/derived
 data/artifacts
+web/node_modules
+web/dist
 .idea
 .vscode
 .DS_Store

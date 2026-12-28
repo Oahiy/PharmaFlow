@@ -12,8 +12,8 @@ import type { ResumeRequest, RunRequest } from "../types/api.ts";
 
 interface UseWorkbenchStreamOptions {
   userId: string;
-  onInterrupt?: () => void;
-  onEvidenceReady?: () => void;
+  onInterrupt?: (threadId: string) => void;
+  onEvidenceReady?: (threadId: string) => void;
 }
 
 export function useWorkbenchStream({
@@ -22,38 +22,66 @@ export function useWorkbenchStream({
   onEvidenceReady,
 }: UseWorkbenchStreamOptions) {
   const queryClient = useQueryClient();
-  const [liveRun, setLiveRun] = useState<LiveRunState | null>(null);
-  const controllerRef = useRef<AbortController | null>(null);
+  const [runsByThread, setRunsByThread] = useState<
+    Record<string, LiveRunState>
+  >({});
+  const controllersRef = useRef<Map<string, AbortController>>(new Map());
+  const callbacksRef = useRef({ onInterrupt, onEvidenceReady });
 
-  const isRunning = liveRun?.phase === "running";
+  useEffect(() => {
+    callbacksRef.current = { onInterrupt, onEvidenceReady };
+  }, [onEvidenceReady, onInterrupt]);
 
   const invalidateWorkbench = useCallback(
-    async (threadId: string) => {
+    async (threadId: string, runUserId: string) => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["thread", threadId] }),
-        queryClient.invalidateQueries({ queryKey: ["threads", userId] }),
+        queryClient.invalidateQueries({ queryKey: ["threads", runUserId] }),
         queryClient.invalidateQueries({ queryKey: ["datasets"] }),
-        queryClient.invalidateQueries({ queryKey: ["templates", userId] }),
+        queryClient.invalidateQueries({ queryKey: ["templates", runUserId] }),
       ]);
     },
-    [queryClient, userId],
+    [queryClient],
   );
 
-  const stopRun = useCallback(() => {
-    if (controllerRef.current !== null) {
-      controllerRef.current.abort();
-      controllerRef.current = null;
+  const stopRun = useCallback((threadId: string) => {
+    const controller = controllersRef.current.get(threadId);
+    if (controller !== undefined) {
+      controller.abort();
+      controllersRef.current.delete(threadId);
     }
   }, []);
 
-  const clearLiveRun = useCallback(() => {
-    stopRun();
-    setLiveRun(null);
-  }, [stopRun]);
+  const clearThreadRun = useCallback(
+    (threadId: string) => {
+      stopRun(threadId);
+      setRunsByThread((prev) => {
+        if (!(threadId in prev)) {
+          return prev;
+        }
+        const next = { ...prev };
+        delete next[threadId];
+        return next;
+      });
+    },
+    [stopRun],
+  );
+
+  const clearAllRuns = useCallback(() => {
+    for (const controller of controllersRef.current.values()) {
+      controller.abort();
+    }
+    controllersRef.current.clear();
+    setRunsByThread({});
+  }, []);
 
   useEffect(() => {
+    const controllers = controllersRef.current;
     return () => {
-      controllerRef.current?.abort();
+      for (const controller of controllers.values()) {
+        controller.abort();
+      }
+      controllers.clear();
     };
   }, []);
 
@@ -64,48 +92,69 @@ export function useWorkbenchStream({
       payload: RunRequest | ResumeRequest,
       initial: LiveRunState,
     ) => {
-      stopRun();
+      // Only abort an existing stream on this exact thread; never disrupt sibling threads.
+      stopRun(threadId);
       const controller = new AbortController();
-      controllerRef.current = controller;
-      setLiveRun(initial);
+      controllersRef.current.set(threadId, controller);
+
+      setRunsByThread((prev) => ({ ...prev, [threadId]: initial }));
 
       try {
         const terminal = await streamPostSSE(
           `/api/threads/${encodeURIComponent(threadId)}/${action}`,
           payload,
           (event) => {
-            setLiveRun((prev) =>
-              prev === null ? prev : reduceLiveRun(prev, event),
-            );
+            setRunsByThread((prev) => {
+              const current = prev[threadId];
+              if (current === undefined) {
+                return prev;
+              }
+              return { ...prev, [threadId]: reduceLiveRun(current, event) };
+            });
             if (
               event.event === "critic" &&
               event.data.ae_comparison !== null
             ) {
-              onEvidenceReady?.();
+              callbacksRef.current.onEvidenceReady?.(threadId);
             }
           },
           controller.signal,
         );
 
-        await invalidateWorkbench(threadId);
+        await invalidateWorkbench(threadId, payload.user_id || userId);
         if (terminal === "interrupt") {
-          onInterrupt?.();
+          callbacksRef.current.onInterrupt?.(threadId);
         }
-        if (terminal === "done") {
-          setLiveRun(null);
+        if (
+          terminal === "done" &&
+          controllersRef.current.get(threadId) === controller
+        ) {
+          setRunsByThread((prev) => {
+            if (!(threadId in prev)) {
+              return prev;
+            }
+            const next = { ...prev };
+            delete next[threadId];
+            return next;
+          });
         }
       } catch (err) {
         if (controller.signal.aborted) {
-          setLiveRun((prev) =>
-            prev === null
-              ? null
-              : {
-                  ...prev,
-                  phase: "cancelled",
-                  activeNode: null,
-                },
-          );
-          await invalidateWorkbench(threadId);
+          setRunsByThread((prev) => {
+            const current = prev[threadId];
+            if (current === undefined) {
+              return prev;
+            }
+            return {
+              ...prev,
+              [threadId]: {
+                ...current,
+                phase: "cancelled",
+                activeNode: null,
+              },
+            };
+          });
+          await invalidateWorkbench(threadId, payload.user_id || userId);
           return;
         }
         const detail =
@@ -114,24 +163,29 @@ export function useWorkbenchStream({
             : err instanceof Error
               ? err.message
               : "流式请求发生未知错误。";
-        setLiveRun((prev) =>
-          prev === null
-            ? null
-            : {
-                ...prev,
-                phase: "error",
-                activeNode: null,
-                errorDetail: detail,
-              },
-        );
-        await invalidateWorkbench(threadId);
+        setRunsByThread((prev) => {
+          const current = prev[threadId];
+          if (current === undefined) {
+            return prev;
+          }
+          return {
+            ...prev,
+            [threadId]: {
+              ...current,
+              phase: "error",
+              activeNode: null,
+              errorDetail: detail,
+            },
+          };
+        });
+        await invalidateWorkbench(threadId, payload.user_id || userId);
       } finally {
-        if (controllerRef.current === controller) {
-          controllerRef.current = null;
+        if (controllersRef.current.get(threadId) === controller) {
+          controllersRef.current.delete(threadId);
         }
       }
     },
-    [invalidateWorkbench, onEvidenceReady, onInterrupt, stopRun],
+    [invalidateWorkbench, stopRun, userId],
   );
 
   const startRun = useCallback(
@@ -158,11 +212,11 @@ export function useWorkbenchStream({
   );
 
   return {
-    liveRun,
-    isRunning,
+    runsByThread,
     startRun,
     resumeRun,
     stopRun,
-    clearLiveRun,
+    clearThreadRun,
+    clearAllRuns,
   };
 }

@@ -8,7 +8,10 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef } from "react";
 
-import type { LiveRunState } from "../../lib/streamReducer.ts";
+import {
+  filterHistoryDuringLiveRun,
+  type LiveRunState,
+} from "../../lib/streamReducer.ts";
 import type {
   AIHistoryMessage,
   HistoryMessage,
@@ -178,13 +181,22 @@ export function ChatPane({
     threadState?.pending_approval || liveRun?.pendingApproval,
   );
   const pendingNodes = threadState?.next_nodes ?? [];
+  const visibleMessages = useMemo(
+    () =>
+      filterHistoryDuringLiveRun(
+        threadState?.messages ?? [],
+        Boolean(threadState?.incomplete_turn),
+        liveRun,
+      ),
+    [liveRun, threadState?.incomplete_turn, threadState?.messages],
+  );
   const items = useMemo(
     () =>
       buildDisplayItems(
-        threadState?.messages ?? [],
+        visibleMessages,
         pendingNodes.length > 0 || Boolean(threadState?.incomplete_turn),
       ),
-    [pendingNodes.length, threadState?.incomplete_turn, threadState?.messages],
+    [pendingNodes.length, threadState?.incomplete_turn, visibleMessages],
   );
 
   useEffect(() => {

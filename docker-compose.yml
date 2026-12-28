@@ -106,21 +106,18 @@ services:
       - artifacts_data:/app/data/artifacts
     healthcheck: *app_health
 
-  ui:
+  web:
     build:
-      context: .
-      target: ui
-    environment:
-      API_BASE_URL: http://api:8000
+      context: ./web
     depends_on:
       api:
         condition: service_healthy
     ports:
-      - "127.0.0.1:8501:8501"
+      - "127.0.0.1:8080:8080"
     healthcheck:
-      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8501/_stcore/health', timeout=3).close()"]
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/_web/health"]
       interval: 5s
-      timeout: 5s
+      timeout: 3s
       retries: 15
 
 volumes:

@@ -1,0 +1,651 @@
+import {
+  AlertTriangle,
+  BookOpen,
+  CheckCircle2,
+  ExternalLink,
+  FileSearch,
+  Info,
+  Scale,
+  ShieldAlert,
+  X,
+} from "lucide-react";
+import { useMemo, useState } from "react";
+
+import { cn } from "../../lib/cn.ts";
+import {
+  ATTRIBUTION_LABELS,
+  buildForestPlotModel,
+  DIMENSION_LABELS,
+  DISCARD_REASON_LABELS,
+  findCitationProvenance,
+  highlightQuoteNumbers,
+  INDICATION_LABELS,
+  PHASE_LABELS,
+  SEVERITY_LABELS,
+  SOURCE_TYPE_LABELS,
+} from "../../lib/evidence.ts";
+import type {
+  AEComparisonPayload,
+  AEEvidenceItem,
+  HistoryMessage,
+} from "../../types/api.ts";
+import { EvidenceForestPlot } from "./EvidenceForestPlot.tsx";
+
+interface EvidenceTabProps {
+  aeComparison: AEComparisonPayload | null;
+  messages: HistoryMessage[];
+  selectedCitation: string | null;
+  onClearCitation: () => void;
+}
+
+function HighlightedQuote({ record }: { record: AEEvidenceItem }) {
+  const parts = highlightQuoteNumbers(record.quote, record);
+  return (
+    <blockquote className="rounded-lg border-l-2 border-indigo-500 bg-[var(--bg-surface)] px-2.5 py-2 text-[11px] leading-relaxed text-[var(--text-secondary)]">
+      “
+      {parts.map((part, idx) =>
+        part.highlighted ? (
+          <mark
+            key={idx}
+            className="rounded bg-amber-300/60 px-0.5 font-semibold text-slate-950 dark:bg-amber-400/30 dark:text-amber-200"
+          >
+            {part.text}
+          </mark>
+        ) : (
+          <span key={idx}>{part.text}</span>
+        ),
+      )}
+      ”
+    </blockquote>
+  );
+}
+
+export function EvidenceTab({
+  aeComparison,
+  messages,
+  selectedCitation,
+  onClearCitation,
+}: EvidenceTabProps) {
+  const [selectedRecordId, setSelectedRecordId] = useState<string | null>(null);
+  const [drugFilter, setDrugFilter] = useState<string>("all");
+  const [inScopeOnly, setInScopeOnly] = useState(false);
+
+  const provenance = useMemo(
+    () =>
+      selectedCitation === null
+        ? null
+        : findCitationProvenance(selectedCitation, aeComparison, messages),
+    [aeComparison, messages, selectedCitation],
+  );
+
+  const drugs = useMemo(
+    () =>
+      aeComparison === null
+        ? []
+        : Array.from(new Set(aeComparison.records.map((rec) => rec.drug))),
+    [aeComparison],
+  );
+
+  const matchingIds = useMemo(
+    () => new Set(aeComparison?.matching_ids ?? []),
+    [aeComparison],
+  );
+
+  const filteredRecords = useMemo(() => {
+    if (aeComparison === null) {
+      return [];
+    }
+    return aeComparison.records.filter((record) => {
+      if (drugFilter !== "all" && record.drug !== drugFilter) {
+        return false;
+      }
+      if (inScopeOnly && !matchingIds.has(record.evidence_id)) {
+        return false;
+      }
+      return true;
+    });
+  }, [aeComparison, drugFilter, inScopeOnly, matchingIds]);
+
+  const forestModel = useMemo(
+    () =>
+      aeComparison === null
+        ? null
+        : buildForestPlotModel(aeComparison, filteredRecords),
+    [aeComparison, filteredRecords],
+  );
+
+  const recordById = useMemo(
+    () =>
+      new Map(
+        (aeComparison?.records ?? []).map((record) => [
+          record.evidence_id,
+          record,
+        ]),
+      ),
+    [aeComparison],
+  );
+
+  const inspectedRecord =
+    selectedRecordId !== null ? recordById.get(selectedRecordId) ?? null : null;
+
+  const conflictPairs = (aeComparison?.pairs ?? []).filter(
+    (pair) => pair.verdict === "conflict",
+  );
+  const nonComparablePairs = (aeComparison?.pairs ?? []).filter(
+    (pair) => pair.verdict === "not_comparable",
+  );
+  const consistentPairs = (aeComparison?.pairs ?? []).filter(
+    (pair) => pair.verdict === "consistent",
+  );
+
+  return (
+    <div className="space-y-3 p-3.5">
+      {/* Citation provenance drawer triggered from chat pills */}
+      {provenance !== null && (
+        <div className="rounded-xl border border-indigo-500/40 bg-[var(--accent-soft)] p-3 text-xs shadow-2xs">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 font-mono font-semibold text-[var(--accent)]">
+              <FileSearch className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">原文溯源 · {provenance.citationId}</span>
+            </div>
+            <button
+              type="button"
+              onClick={onClearCitation}
+              className="inline-flex h-6 w-6 items-center justify-center rounded text-[var(--text-secondary)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          {provenance.aeRecords.length > 0 && (
+            <div className="mt-2 space-y-2">
+              {provenance.aeRecords.map((rec) => (
+                <div key={rec.evidence_id} className="space-y-1">
+                  <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] font-medium text-[var(--text-primary)]">
+                    <span>
+                      {rec.drug} · {rec.term ?? "汇总事件"} · {rec.arm}
+                    </span>
+                    <span className="font-mono text-[var(--accent)]">
+                      {rec.affected !== null && rec.sample_size !== null
+                        ? `${rec.affected}/${rec.sample_size} (${(rec.rate * 100).toFixed(1)}%)`
+                        : `${(rec.rate * 100).toFixed(1)}%`}
+                    </span>
+                  </div>
+                  <HighlightedQuote record={rec} />
+                </div>
+              ))}
+            </div>
+          )}
+
+          {provenance.toolExcerpts.length > 0 && (
+            <div className="mt-2 space-y-2">
+              {provenance.toolExcerpts.map((excerpt) => (
+                <div
+                  key={excerpt.id}
+                  className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] p-2.5 text-[11px]"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-semibold text-[var(--text-primary)]">
+                        {excerpt.title ?? excerpt.id}
+                      </div>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-[var(--text-muted)]">
+                        <span className="font-mono">{excerpt.toolName}</span>
+                        {excerpt.section && <span>· {excerpt.section}</span>}
+                        {excerpt.truncated && (
+                          <span className="rounded bg-amber-500/15 px-1.5 py-0.25 font-medium text-amber-700 dark:text-amber-300">
+                            摘录已截断
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    {excerpt.url && (
+                      <a
+                        href={excerpt.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex shrink-0 items-center gap-0.5 text-[10px] text-[var(--accent)] hover:underline"
+                      >
+                        原文
+                        <ExternalLink className="h-2.5 w-2.5" />
+                      </a>
+                    )}
+                  </div>
+                  <p className="mt-1.5 max-h-40 overflow-y-auto whitespace-pre-wrap leading-relaxed text-[var(--text-secondary)]">
+                    {excerpt.text}
+                  </p>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {provenance.aeRecords.length === 0 &&
+            provenance.toolExcerpts.length === 0 && (
+              <p className="mt-1.5 text-[11px] text-[var(--text-secondary)]">
+                未在当前会话工具返回中检索到与 {provenance.citationId} 匹配的原文片段。
+              </p>
+            )}
+        </div>
+      )}
+
+      {/* Selected row quote inspection drawer */}
+      {inspectedRecord !== null && (
+        <div className="rounded-xl border border-indigo-500/35 bg-[var(--bg-canvas)] p-3 text-xs">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <div className="font-semibold text-[var(--text-primary)]">
+                {inspectedRecord.drug} · {inspectedRecord.term ?? "汇总事件"}
+              </div>
+              <div className="mt-0.5 flex flex-wrap gap-1.5 text-[10px] text-[var(--text-muted)]">
+                <span>{SOURCE_TYPE_LABELS[inspectedRecord.source_type]}</span>
+                <span>·</span>
+                <span className="font-mono text-[var(--accent)]">
+                  {inspectedRecord.source_id}
+                </span>
+                {inspectedRecord.trial_name && (
+                  <>
+                    <span>·</span>
+                    <span>{inspectedRecord.trial_name}</span>
+                  </>
+                )}
+                {inspectedRecord.dose && (
+                  <>
+                    <span>·</span>
+                    <span>{inspectedRecord.dose}</span>
+                  </>
+                )}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSelectedRecordId(null)}
+              className="inline-flex h-6 w-6 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-subtle)]"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <div className="mt-2">
+            <HighlightedQuote record={inspectedRecord} />
+          </div>
+        </div>
+      )}
+
+      {aeComparison === null ? (
+        <div className="py-10 text-center">
+          <BookOpen className="mx-auto mb-2.5 h-8 w-8 text-[var(--text-muted)]" />
+          <p className="text-xs font-medium text-[var(--text-primary)]">
+            临床安全性证据溯源工作台
+          </p>
+          <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-muted)]">
+            发起临床不良事件核查后，这里将展示跨源口径对比表、Wilson 95% 置信区间森林图、冲突与口径差异解析。点击对话中的任意 PMID / NCT 徽章也可直接在此查看原文。
+          </p>
+        </div>
+      ) : (
+        <>
+          {/* Summary KPI strip */}
+          <div className="grid grid-cols-4 gap-1.5 text-center">
+            <div className="rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2 py-2">
+              <div className="text-sm font-semibold text-[var(--text-primary)]">
+                {aeComparison.records.length}
+              </div>
+              <div className="text-[10px] text-[var(--text-muted)]">
+                核实记录
+              </div>
+            </div>
+            <div className="rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2 py-2">
+              <div className="text-sm font-semibold text-rose-600 dark:text-rose-400">
+                {conflictPairs.length}
+              </div>
+              <div className="text-[10px] text-[var(--text-muted)]">
+                区间冲突
+              </div>
+            </div>
+            <div className="rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2 py-2">
+              <div className="text-sm font-semibold text-amber-600 dark:text-amber-400">
+                {nonComparablePairs.length}
+              </div>
+              <div className="text-[10px] text-[var(--text-muted)]">
+                口径不可比
+              </div>
+            </div>
+            <div className="rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2 py-2">
+              <div className="text-sm font-semibold text-indigo-600 dark:text-indigo-400">
+                {aeComparison.gaps.length}
+              </div>
+              <div className="text-[10px] text-[var(--text-muted)]">
+                证据缺口
+              </div>
+            </div>
+          </div>
+
+          {/* Non head-to-head regulatory notice */}
+          {aeComparison.query.drugs.length >= 2 &&
+            aeComparison.head_to_head_trials.length === 0 && (
+              <div className="flex items-start gap-2 rounded-xl border border-amber-500/35 bg-[var(--warn-soft)] px-3 py-2 text-[11px] text-amber-900 dark:text-amber-200">
+                <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+                <span>
+                  已检索证据中 <strong>{aeComparison.query.drugs.join(" 与 ")}</strong>{" "}
+                  缺乏头对头随机对照试验，以下跨试验不良事件数据仅作并列参考，不可直接外推相对风险优劣。
+                </span>
+              </div>
+            )}
+
+          {/* Filter controls */}
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <div className="flex flex-wrap items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setDrugFilter("all")}
+                className={cn(
+                  "rounded-full px-2.5 py-0.5 font-medium transition",
+                  drugFilter === "all"
+                    ? "bg-[var(--accent)] text-white"
+                    : "bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]",
+                )}
+              >
+                全部药物
+              </button>
+              {drugs.map((drug) => (
+                <button
+                  key={drug}
+                  type="button"
+                  onClick={() => setDrugFilter(drug)}
+                  className={cn(
+                    "rounded-full px-2.5 py-0.5 font-medium transition",
+                    drugFilter === drug
+                      ? "bg-[var(--accent)] text-white"
+                      : "bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]",
+                  )}
+                >
+                  {drug}
+                </button>
+              ))}
+            </div>
+
+            <label className="inline-flex cursor-pointer items-center gap-1.5 text-[var(--text-secondary)]">
+              <input
+                type="checkbox"
+                checked={inScopeOnly}
+                onChange={(e) => setInScopeOnly(e.target.checked)}
+                className="rounded border-[var(--border-strong)] accent-[var(--accent)]"
+              />
+              <span>仅看符合查询口径</span>
+            </label>
+          </div>
+
+          {/* Wilson 95% CI Forest Plot */}
+          {forestModel !== null && (
+            <EvidenceForestPlot
+              model={forestModel}
+              selectedRecordId={selectedRecordId}
+              onSelectRecord={(id) =>
+                setSelectedRecordId((prev) => (prev === id ? null : id))
+              }
+            />
+          )}
+
+          {/* Structured Cross-Source Comparison Matrix */}
+          <div className="overflow-hidden rounded-xl border border-[var(--border-default)]">
+            <div className="border-b border-[var(--border-default)] bg-[var(--bg-subtle)] px-3 py-2 text-xs font-semibold text-[var(--text-primary)]">
+              跨源不良事件口径对比表（{filteredRecords.length} 条）
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full border-collapse text-left text-[11px]">
+                <thead className="bg-[var(--bg-canvas)] text-[10px] text-[var(--text-muted)]">
+                  <tr>
+                    <th className="border-b border-[var(--border-default)] px-2 py-1.5">
+                      药物 / 组别
+                    </th>
+                    <th className="border-b border-[var(--border-default)] px-2 py-1.5">
+                      来源 / 试验
+                    </th>
+                    <th className="border-b border-[var(--border-default)] px-2 py-1.5">
+                      口径与分期
+                    </th>
+                    <th className="border-b border-[var(--border-default)] px-2 py-1.5 text-right">
+                      发生率 (95% CI)
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--border-default)]">
+                  {filteredRecords.map((rec) => {
+                    const inScope = matchingIds.has(rec.evidence_id);
+                    const selected = selectedRecordId === rec.evidence_id;
+                    return (
+                      <tr
+                        key={rec.evidence_id}
+                        onClick={() =>
+                          setSelectedRecordId((prev) =>
+                            prev === rec.evidence_id ? null : rec.evidence_id,
+                          )
+                        }
+                        className={cn(
+                          "cursor-pointer transition",
+                          selected
+                            ? "bg-[var(--accent-soft)]"
+                            : "hover:bg-[var(--bg-subtle)]/60",
+                        )}
+                      >
+                        <td className="px-2 py-2 align-top">
+                          <div className="font-semibold text-[var(--text-primary)]">
+                            {rec.drug}
+                          </div>
+                          <div className="max-w-36 truncate text-[10px] text-[var(--text-muted)]">
+                            {rec.arm}
+                            {rec.dose ? ` · ${rec.dose}` : ""}
+                          </div>
+                        </td>
+                        <td className="px-2 py-2 align-top">
+                          <div className="font-mono text-[10px] font-medium text-[var(--accent)]">
+                            {rec.source_id}
+                          </div>
+                          <div className="text-[10px] text-[var(--text-muted)]">
+                            {rec.trial_name ?? rec.trial_id ?? SOURCE_TYPE_LABELS[rec.source_type]}
+                          </div>
+                        </td>
+                        <td className="px-2 py-2 align-top">
+                          <div className="flex flex-wrap gap-1">
+                            <span
+                              className={cn(
+                                "rounded px-1.5 py-0.25 text-[10px] font-medium",
+                                rec.severity === "serious"
+                                  ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                                  : "bg-indigo-500/12 text-indigo-700 dark:text-indigo-300",
+                              )}
+                            >
+                              {SEVERITY_LABELS[rec.severity]}
+                            </span>
+                            {rec.attribution && (
+                              <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.25 text-[10px] text-[var(--text-secondary)]">
+                                {ATTRIBUTION_LABELS[rec.attribution]}
+                              </span>
+                            )}
+                            {rec.phase && (
+                              <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.25 text-[10px] text-[var(--text-muted)]">
+                                {PHASE_LABELS[rec.phase]}
+                              </span>
+                            )}
+                            {rec.indication && (
+                              <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.25 text-[10px] text-[var(--text-muted)]">
+                                {INDICATION_LABELS[rec.indication]}
+                              </span>
+                            )}
+                            {!inScope && (
+                              <span className="rounded border border-[var(--border-strong)] px-1 text-[9px] text-[var(--text-muted)]">
+                                口径外
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="px-2 py-2 text-right align-top font-mono">
+                          <div className="font-semibold text-[var(--text-primary)]">
+                            {(rec.rate * 100).toFixed(1)}%
+                          </div>
+                          {rec.affected !== null && rec.sample_size !== null && (
+                            <div className="text-[10px] text-[var(--text-muted)]">
+                              {rec.affected}/{rec.sample_size}
+                            </div>
+                          )}
+                          {rec.interval_95 && (
+                            <div className="text-[9px] text-[var(--text-muted)]">
+                              [{(rec.interval_95[0] * 100).toFixed(1)}–
+                              {(rec.interval_95[1] * 100).toFixed(1)}%]
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Pairwise comparability findings */}
+          {aeComparison.pairs.length > 0 && (
+            <div className="space-y-2">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
+                <Scale className="h-3.5 w-3.5 text-[var(--accent)]" />
+                <span>
+                  成对可比性核查（冲突 {conflictPairs.length} · 口径差异{" "}
+                  {nonComparablePairs.length} · 一致 {consistentPairs.length}）
+                </span>
+              </div>
+
+              {[...conflictPairs, ...nonComparablePairs, ...consistentPairs].map(
+                (pair, idx) => {
+                  const left = recordById.get(pair.left_id);
+                  const right = recordById.get(pair.right_id);
+                  if (!left || !right) {
+                    return null;
+                  }
+                  const isConflict = pair.verdict === "conflict";
+                  const isConsistent = pair.verdict === "consistent";
+
+                  return (
+                    <div
+                      key={`${pair.left_id}-${pair.right_id}-${idx}`}
+                      className={cn(
+                        "rounded-xl border p-2.5 text-[11px]",
+                        isConflict
+                          ? "border-rose-500/35 bg-[var(--danger-soft)]"
+                          : isConsistent
+                            ? "border-emerald-500/25 bg-[var(--chem-soft)]"
+                            : "border-[var(--border-default)] bg-[var(--bg-canvas)]/70",
+                      )}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
+                          {isConflict ? (
+                            <ShieldAlert className="h-3.5 w-3.5 text-rose-600" />
+                          ) : isConsistent ? (
+                            <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+                          ) : (
+                            <AlertTriangle className="h-3.5 w-3.5 text-amber-600" />
+                          )}
+                          <span>
+                            {pair.drug} · {pair.term_key ?? "汇总"}
+                          </span>
+                        </div>
+                        <span
+                          className={cn(
+                            "rounded-full px-2 py-0.25 text-[10px] font-medium",
+                            isConflict
+                              ? "bg-rose-600 text-white"
+                              : isConsistent
+                                ? "bg-emerald-600 text-white"
+                                : "bg-amber-500/20 text-amber-800 dark:text-amber-200",
+                          )}
+                        >
+                          {isConflict
+                            ? "同口径区间冲突"
+                            : isConsistent
+                              ? "同口径一致"
+                              : "口径不可比"}
+                        </span>
+                      </div>
+
+                      <div className="mt-1 font-mono text-[10px] text-[var(--text-secondary)]">
+                        {left.source_id} ({(left.rate * 100).toFixed(1)}%) vs{" "}
+                        {right.source_id} ({(right.rate * 100).toFixed(1)}%)
+                      </div>
+
+                      {pair.reasons.length > 0 && (
+                        <div className="mt-1.5 flex flex-wrap gap-1">
+                          {pair.reasons.map((dim) => (
+                            <span
+                              key={dim}
+                              className="rounded bg-[var(--bg-surface)] px-1.5 py-0.5 text-[10px] text-[var(--text-secondary)]"
+                            >
+                              差异：{DIMENSION_LABELS[dim]}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                },
+              )}
+            </div>
+          )}
+
+          {/* Evidence gaps, truncated tables, and discarded extractions */}
+          {(aeComparison.gaps.length > 0 ||
+            aeComparison.incomplete_trial_tables.length > 0 ||
+            aeComparison.discarded.length > 0) && (
+            <div className="space-y-2 rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)]/60 p-3 text-[11px]">
+              {aeComparison.gaps.length > 0 && (
+                <div>
+                  <div className="font-semibold text-[var(--text-primary)]">
+                    证据缺口 ({aeComparison.gaps.length})
+                  </div>
+                  <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[var(--text-secondary)]">
+                    {aeComparison.gaps.map((gap, i) => (
+                      <li key={`${gap.drug}-${gap.term_key ?? "all"}-${i}`}>
+                        缺少 {gap.drug} {gap.term_key ?? "汇总"} 的同口径证据
+                        {gap.near_misses.length > 0 &&
+                          `（含 ${gap.near_misses.length} 条口径接近记录）`}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {aeComparison.incomplete_trial_tables.length > 0 && (
+                <div>
+                  <div className="font-semibold text-amber-700 dark:text-amber-300">
+                    登记表截断待核实 ({aeComparison.incomplete_trial_tables.length})
+                  </div>
+                  <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[var(--text-secondary)]">
+                    {aeComparison.incomplete_trial_tables.map((tbl) => (
+                      <li key={`${tbl.nct_id}-${tbl.category}-${tbl.term}`}>
+                        {tbl.nct_id} · {tbl.term}（返回 {tbl.returned_count}/
+                        {tbl.matched_count}）
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {aeComparison.discarded.length > 0 && (
+                <div>
+                  <div className="font-semibold text-[var(--text-secondary)]">
+                    已拦截未核实抽取 ({aeComparison.discarded.length})
+                  </div>
+                  <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[10px] text-[var(--text-muted)]">
+                    {aeComparison.discarded.map((item, i) => (
+                      <li key={`${item.source_id}-${i}`}>
+                        <span className="font-mono">{item.source_id}</span> ·{" "}
+                        {DISCARD_REASON_LABELS[item.reason]}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}

@@ -193,9 +193,14 @@ export function ThreadList({
                             </button>
                             <button
                               type="button"
-                              title="删除会话"
+                              title={
+                                item.status === "running"
+                                  ? "运行中的会话不可删除"
+                                  : "删除会话"
+                              }
+                              disabled={item.status === "running"}
                               onClick={() => setConfirmDeleteId(item.thread_id)}
-                              className="inline-flex h-5.5 w-5.5 items-center justify-center rounded text-[var(--text-muted)] hover:bg-rose-500/15 hover:text-rose-600"
+                              className="inline-flex h-5.5 w-5.5 items-center justify-center rounded text-[var(--text-muted)] hover:bg-rose-500/15 hover:text-rose-600 disabled:cursor-not-allowed disabled:opacity-35"
                             >
                               <Trash2 className="h-3 w-3" />
                             </button>
@@ -212,7 +217,8 @@ export function ThreadList({
                           </span>
                         )}
                         {item.status === "running" && (
-                          <span className="rounded bg-indigo-500/15 px-1.5 py-0.25 text-[10px] font-medium text-indigo-700 dark:text-indigo-300">
+                          <span className="inline-flex items-center gap-1 rounded bg-indigo-500/15 px-1.5 py-0.25 text-[10px] font-medium text-indigo-700 dark:text-indigo-300">
+                            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-indigo-500" />
                             运行中
                           </span>
                         )}

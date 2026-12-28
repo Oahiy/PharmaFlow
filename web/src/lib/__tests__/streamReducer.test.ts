@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { createInitialLiveRun, reduceLiveRun } from "../streamReducer.ts";
-import type { WorkbenchSSEEvent } from "../../types/api.ts";
+import {
+  createInitialLiveRun,
+  filterHistoryDuringLiveRun,
+  reduceLiveRun,
+} from "../streamReducer.ts";
+import type { HistoryMessage, WorkbenchSSEEvent } from "../../types/api.ts";
 
 describe("reduceLiveRun", () => {
   it("tracks parallel branches, tools, critic retry loop, tokens, and completion", () => {
@@ -180,5 +184,44 @@ describe("reduceLiveRun", () => {
 
     assert.equal(state.phase, "awaiting_approval");
     assert.equal(state.pendingApproval?.interrupt_id, "int-1");
+  });
+});
+
+describe("filterHistoryDuringLiveRun", () => {
+  const history: HistoryMessage[] = [
+    { role: "human", content: "第一轮问题" },
+    { role: "ai", content: "第一轮回答", tool_calls: [], invalid_tool_calls: [] },
+    { role: "human", content: "第二轮并发问题" },
+    {
+      role: "ai",
+      content: "",
+      tool_calls: [{ id: "c1", name: "search_evidence", args: {} }],
+      invalid_tool_calls: [],
+    },
+  ];
+
+  it("trims the trailing incomplete turn when switching back to a live running thread", () => {
+    const live = createInitialLiveRun("第二轮并发问题");
+    const visible = filterHistoryDuringLiveRun(history, true, live);
+    assert.equal(visible.length, 2);
+    assert.equal(visible[0].role, "human");
+    assert.equal(visible[1].role, "ai");
+  });
+
+  it("preserves full history when resuming an approval or when no live run is active", () => {
+    const resumeLive = {
+      ...createInitialLiveRun(null),
+      phase: "running" as const,
+    };
+    assert.equal(filterHistoryDuringLiveRun(history, true, resumeLive).length, 4);
+    assert.equal(filterHistoryDuringLiveRun(history, true, null).length, 4);
+    assert.equal(
+      filterHistoryDuringLiveRun(
+        history,
+        false,
+        createInitialLiveRun("第二轮并发问题"),
+      ).length,
+      4,
+    );
   });
 });

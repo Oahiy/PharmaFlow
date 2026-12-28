@@ -212,3 +212,23 @@ def test_approval_resumes_with_an_edited_molecule_after_api_restart(api):
     assert "MW ≤ 620 Da" in reply
     assert f"| 母核 | `{restored['proposal']['parent']['smiles']}` |" in reply
     assert f"| 人工编辑后批准 | `{edited}` |" in reply
+
+
+def test_web_workbench_serves_spa_and_proxies_api():
+    with httpx.Client(base_url="http://127.0.0.1:8080", timeout=10) as web:
+        assert web.get("/_web/health").raise_for_status().text.strip() == "ok"
+        index = web.get("/").raise_for_status()
+        assert "text/html" in index.headers["content-type"]
+        assert "PharmaFlow Workbench" in index.text
+        assert web.get("/health").raise_for_status().json() == {"status": "ok"}
+        preview = (
+            web.post(
+                "/api/molecules/preview",
+                json={"smiles": "Cc1ccccn1", "reference_smiles": "Cc1ccccc1"},
+            )
+            .raise_for_status()
+            .json()
+        )
+        assert preview["valid"] is True
+        assert "<svg" in preview["svg"]
+        assert len(preview["highlighted_atoms"]) == 1

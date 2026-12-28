@@ -5,7 +5,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
 
 import { ChatPane } from "./components/chat/ChatPane.tsx";
@@ -18,11 +18,9 @@ import {
 import { useTheme } from "./hooks/useTheme.ts";
 import { useWorkbenchStream } from "./hooks/useWorkbenchStream.ts";
 import { api } from "./lib/api.ts";
-import type {
-  ArtifactReference,
-  TemplateUpsertRequest,
-  ToolHistoryMessage,
-} from "./types/api.ts";
+import { extractChemistryWorkspace } from "./lib/molecules.ts";
+import { buildSessionMarkdownReport } from "./lib/reportExport.ts";
+import type { ApprovalDecision, TemplateUpsertRequest } from "./types/api.ts";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -72,15 +70,22 @@ function WorkbenchShell() {
   const [leftOpen, setLeftOpen] = useState(true);
   const [rightOpen, setRightOpen] = useState(true);
 
-  const [draft, setDraft] = useState("");
-  const [selectedDatasetId, setSelectedDatasetId] = useState<string | null>(
-    null,
+  const [draftsByThread, setDraftsByThread] = useState<Record<string, string>>(
+    {},
   );
+  const [datasetsByThread, setDatasetsByThread] = useState<
+    Record<string, string | null>
+  >({});
   const [previewDatasetId, setPreviewDatasetId] = useState<string | null>(
     "candidates",
   );
   const [selectedCitation, setSelectedCitation] = useState<string | null>(null);
   const [maxSteps, setMaxSteps] = useState(10);
+  const activeThreadIdRef = useRef<string | null>(activeThreadId);
+
+  useEffect(() => {
+    activeThreadIdRef.current = activeThreadId;
+  }, [activeThreadId]);
 
   useEffect(() => {
     window.localStorage.setItem(USER_STORAGE_KEY, userId);
@@ -92,17 +97,32 @@ function WorkbenchShell() {
     setWorkspaceTab("approval");
   }, []);
 
-  const handleEvidenceReady = useCallback(() => {
-    setRightOpen(true);
-    setWorkspaceTab("evidence");
+  const handleStreamInterrupt = useCallback((threadId: string) => {
+    if (activeThreadIdRef.current === threadId) {
+      setRightOpen(true);
+      setWorkspaceTab("approval");
+    }
   }, []);
 
-  const { liveRun, isRunning, startRun, stopRun, clearLiveRun } =
-    useWorkbenchStream({
-      userId,
-      onInterrupt: handleOpenApproval,
-      onEvidenceReady: handleEvidenceReady,
-    });
+  const handleEvidenceReady = useCallback((threadId: string) => {
+    if (activeThreadIdRef.current === threadId) {
+      setRightOpen(true);
+      setWorkspaceTab("evidence");
+    }
+  }, []);
+
+  const {
+    runsByThread,
+    startRun,
+    resumeRun,
+    stopRun,
+    clearThreadRun,
+    clearAllRuns,
+  } = useWorkbenchStream({
+    userId,
+    onInterrupt: handleStreamInterrupt,
+    onEvidenceReady: handleEvidenceReady,
+  });
 
   const healthQuery = useQuery({
     queryKey: ["health"],
@@ -135,7 +155,6 @@ function WorkbenchShell() {
   const createThreadMutation = useMutation({
     mutationFn: () => api.createThread({ user_id: userId }),
     onSuccess: async (created) => {
-      clearLiveRun();
       setActiveThreadId(created.thread_id);
       setSelectedCitation(null);
       await client.invalidateQueries({ queryKey: ["threads", userId] });
@@ -150,11 +169,52 @@ function WorkbenchShell() {
     },
   });
 
+  const draft =
+    activeThreadId !== null ? draftsByThread[activeThreadId] ?? "" : "";
+  const selectedDatasetId =
+    activeThreadId !== null ? datasetsByThread[activeThreadId] ?? null : null;
+
+  const setDraftForActive = useCallback((value: string) => {
+    const threadId = activeThreadIdRef.current;
+    if (threadId === null) {
+      return;
+    }
+    setDraftsByThread((prev) => ({ ...prev, [threadId]: value }));
+  }, []);
+
+  const setDatasetForActive = useCallback((datasetId: string | null) => {
+    const threadId = activeThreadIdRef.current;
+    if (threadId === null) {
+      return;
+    }
+    setDatasetsByThread((prev) => ({ ...prev, [threadId]: datasetId }));
+  }, []);
+
+  const clearThreadInputs = useCallback((threadId: string) => {
+    setDraftsByThread((prev) => {
+      if (!(threadId in prev)) {
+        return prev;
+      }
+      const next = { ...prev };
+      delete next[threadId];
+      return next;
+    });
+    setDatasetsByThread((prev) => {
+      if (!(threadId in prev)) {
+        return prev;
+      }
+      const next = { ...prev };
+      delete next[threadId];
+      return next;
+    });
+  }, []);
+
   const deleteThreadMutation = useMutation({
     mutationFn: (threadId: string) => api.deleteThread(threadId, userId),
     onSuccess: async (_, deletedId) => {
+      clearThreadRun(deletedId);
+      clearThreadInputs(deletedId);
       if (activeThreadId === deletedId) {
-        clearLiveRun();
         setActiveThreadId(null);
       }
       await client.invalidateQueries({ queryKey: ["threads", userId] });
@@ -164,7 +224,7 @@ function WorkbenchShell() {
   const uploadDatasetMutation = useMutation({
     mutationFn: (file: File) => api.uploadDataset(file),
     onSuccess: async (uploaded) => {
-      setSelectedDatasetId(uploaded.dataset_id);
+      setDatasetForActive(uploaded.dataset_id);
       setPreviewDatasetId(uploaded.dataset_id);
       setRightOpen(true);
       setWorkspaceTab("dataset");
@@ -192,9 +252,33 @@ function WorkbenchShell() {
     },
   });
 
-  const threads = threadsQuery.data?.threads ?? [];
+  const rawThreads = threadsQuery.data?.threads ?? [];
+  const threads = useMemo(
+    () =>
+      rawThreads.map((item) => {
+        const live = runsByThread[item.thread_id];
+        if (!live) {
+          return item;
+        }
+        if (live.phase === "running") {
+          return { ...item, status: "running" as const };
+        }
+        if (live.phase === "awaiting_approval") {
+          return { ...item, status: "awaiting_approval" as const };
+        }
+        if (live.phase === "error") {
+          return { ...item, status: "error" as const };
+        }
+        return item;
+      }),
+    [rawThreads, runsByThread],
+  );
   const datasets = datasetsQuery.data?.datasets ?? [];
   const templates = templatesQuery.data?.templates ?? [];
+
+  const liveRun =
+    activeThreadId !== null ? runsByThread[activeThreadId] ?? null : null;
+  const isRunning = liveRun?.phase === "running";
 
   // Select the most recent thread when landing without a thread_id, or create one.
   useEffect(() => {
@@ -220,19 +304,6 @@ function WorkbenchShell() {
     [activeThreadId, threads],
   );
 
-  const threadArtifacts = useMemo(() => {
-    const found: ArtifactReference[] = [];
-    for (const msg of activeThreadQuery.data?.messages ?? []) {
-      if (msg.role === "tool") {
-        const toolMsg = msg as ToolHistoryMessage;
-        if (toolMsg.files) {
-          found.push(...toolMsg.files);
-        }
-      }
-    }
-    return found;
-  }, [activeThreadQuery.data?.messages]);
-
   const effectiveApproval =
     liveRun?.pendingApproval ?? activeThreadQuery.data?.pending_approval ?? null;
   const effectiveAeComparison =
@@ -247,7 +318,6 @@ function WorkbenchShell() {
     if (threadId === activeThreadId) {
       return;
     }
-    clearLiveRun();
     setSelectedCitation(null);
     setActiveThreadId(threadId);
   };
@@ -256,7 +326,9 @@ function WorkbenchShell() {
     if (nextUserId === userId) {
       return;
     }
-    clearLiveRun();
+    clearAllRuns();
+    setDraftsByThread({});
+    setDatasetsByThread({});
     setUserId(nextUserId);
     setActiveThreadId(null);
     setSelectedCitation(null);
@@ -272,13 +344,48 @@ function WorkbenchShell() {
       const created = await createThreadMutation.mutateAsync();
       threadId = created.thread_id;
     }
-    setDraft("");
+    const datasetId = selectedDatasetId;
+    setDraftsByThread((prev) => ({ ...prev, [threadId]: "" }));
     await startRun(threadId, {
       message,
-      dataset_id: selectedDatasetId,
+      dataset_id: datasetId,
       max_steps: maxSteps,
       user_id: userId,
     });
+  };
+
+  const handleSubmitApproval = async (decision: ApprovalDecision) => {
+    if (activeThreadId === null || isRunning) {
+      return;
+    }
+    await resumeRun(activeThreadId, {
+      user_id: userId,
+      decision,
+    });
+  };
+
+  const handleExportReport = () => {
+    if (activeThreadId === null || !activeThreadQuery.data) {
+      return;
+    }
+    const messages = activeThreadQuery.data.messages;
+    const analogComparisons = activeThreadQuery.data.analog_comparisons ?? [];
+    const markdown = buildSessionMarkdownReport({
+      title: activeThreadMeta?.title ?? "PharmaFlow 分析报告",
+      threadId: activeThreadId,
+      userId,
+      messages,
+      aeComparison: effectiveAeComparison,
+      analogComparisons,
+      chemistry: extractChemistryWorkspace(messages, analogComparisons, liveRun),
+    });
+    const blob = new Blob([markdown], { type: "text/markdown;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `pharmaflow-report-${activeThreadId.slice(0, 8)}.md`;
+    link.click();
+    URL.revokeObjectURL(url);
   };
 
   return (
@@ -306,6 +413,11 @@ function WorkbenchShell() {
         onToggleLeft={() => setLeftOpen((v) => !v)}
         rightOpen={rightOpen}
         onToggleRight={() => setRightOpen((v) => !v)}
+        canExport={
+          activeThreadId !== null &&
+          (activeThreadQuery.data?.messages.length ?? 0) > 0
+        }
+        onExportReport={handleExportReport}
         pendingApprovalCount={effectiveApproval === null ? 0 : 1}
       />
 
@@ -357,7 +469,7 @@ function WorkbenchShell() {
                   onUploadFile={async (file) => {
                     await uploadDatasetMutation.mutateAsync(file);
                   }}
-                  onSelectDatasetForChat={setSelectedDatasetId}
+                  onSelectDatasetForChat={setDatasetForActive}
                   onPreviewDataset={(datasetId) => {
                     setPreviewDatasetId(datasetId);
                     setRightOpen(true);
@@ -406,13 +518,17 @@ function WorkbenchShell() {
               liveRun={liveRun}
               isRunning={isRunning}
               draft={draft}
-              onDraftChange={setDraft}
+              onDraftChange={setDraftForActive}
               selectedDatasetId={selectedDatasetId}
-              onSelectDataset={setSelectedDatasetId}
+              onSelectDataset={setDatasetForActive}
               maxSteps={maxSteps}
               onChangeMaxSteps={setMaxSteps}
               onSend={() => void handleSend()}
-              onStop={stopRun}
+              onStop={() => {
+                if (activeThreadId !== null) {
+                  stopRun(activeThreadId);
+                }
+              }}
               onSelectCitation={(citationId) => {
                 setSelectedCitation(citationId);
                 setRightOpen(true);
@@ -436,17 +552,27 @@ function WorkbenchShell() {
                   threadId={activeThreadId}
                   activeTab={workspaceTab}
                   onTabChange={setWorkspaceTab}
+                  messages={activeThreadQuery.data?.messages ?? []}
+                  liveRun={liveRun}
                   aeComparison={effectiveAeComparison}
                   selectedCitation={selectedCitation}
                   onClearCitation={() => setSelectedCitation(null)}
                   analogComparisons={
                     activeThreadQuery.data?.analog_comparisons ?? []
                   }
-                  artifacts={threadArtifacts}
                   pendingApproval={effectiveApproval}
+                  submittingApproval={isRunning}
+                  approvalError={
+                    liveRun?.phase === "error" ? liveRun.errorDetail : null
+                  }
+                  onSubmitApproval={handleSubmitApproval}
                   previewDatasetId={previewDatasetId}
                   selectedDatasetId={selectedDatasetId}
-                  onSelectDatasetForChat={setSelectedDatasetId}
+                  onSelectDatasetForChat={setDatasetForActive}
+                  onPreviewDataset={(datasetId) => {
+                    setPreviewDatasetId(datasetId);
+                    setWorkspaceTab("dataset");
+                  }}
                 />
               </Panel>
             </>

@@ -1,5 +1,6 @@
 import {
   Check,
+  Download,
   FlaskConical,
   Moon,
   PanelLeft,
@@ -29,6 +30,8 @@ interface TopBarProps {
   onToggleLeft: () => void;
   rightOpen: boolean;
   onToggleRight: () => void;
+  canExport: boolean;
+  onExportReport: () => void;
   pendingApprovalCount: number;
 }
 
@@ -72,6 +75,8 @@ export function TopBar({
   onToggleLeft,
   rightOpen,
   onToggleRight,
+  canExport,
+  onExportReport,
   pendingApprovalCount,
 }: TopBarProps) {
   const [editingTitle, setEditingTitle] = useState(false);
@@ -296,6 +301,18 @@ export function TopBar({
             </div>
           )}
         </div>
+
+        {canExport && (
+          <button
+            type="button"
+            onClick={onExportReport}
+            title="导出当前会话为 Markdown 研判报告"
+            className="inline-flex h-8 items-center gap-1 rounded-md border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2.5 text-xs font-medium text-[var(--text-secondary)] transition hover:border-[var(--accent)] hover:text-[var(--accent)]"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span className="hidden lg:inline">导出报告</span>
+          </button>
+        )}
 
         <button
           type="button"
