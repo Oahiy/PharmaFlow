@@ -1,0 +1,244 @@
+import {
+  Check,
+  Database,
+  MessageSquare,
+  Pencil,
+  Search,
+  Trash2,
+  X,
+} from "lucide-react";
+import { useState } from "react";
+
+import { cn } from "../../lib/cn.ts";
+import { formatRelativeTime } from "../../lib/time.ts";
+import type { ThreadSummary } from "../../types/api.ts";
+
+interface ThreadListProps {
+  threads: ThreadSummary[];
+  activeThreadId: string | null;
+  loading: boolean;
+  error: string | null;
+  onSelect: (threadId: string) => void;
+  onRename: (threadId: string, title: string) => Promise<void>;
+  onDelete: (threadId: string) => Promise<void>;
+}
+
+export function ThreadList({
+  threads,
+  activeThreadId,
+  loading,
+  error,
+  onSelect,
+  onRename,
+  onDelete,
+}: ThreadListProps) {
+  const [query, setQuery] = useState("");
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [draftTitle, setDraftTitle] = useState("");
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  const filtered = query.trim()
+    ? threads.filter((item) =>
+        item.title.toLowerCase().includes(query.trim().toLowerCase()),
+      )
+    : threads;
+
+  const commitRename = async (threadId: string) => {
+    const trimmed = draftTitle.trim();
+    if (!trimmed) {
+      setEditingId(null);
+      return;
+    }
+    await onRename(threadId, trimmed);
+    setEditingId(null);
+  };
+
+  return (
+    <div className="flex h-full flex-col">
+      <div className="px-3 pb-2 pt-2">
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-[var(--text-muted)]" />
+          <input
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="搜索历史会话..."
+            className="h-7.5 w-full rounded-lg border border-[var(--border-default)] bg-[var(--bg-canvas)] pl-8 pr-2.5 text-xs text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)] focus:border-[var(--accent)]"
+          />
+        </div>
+      </div>
+
+      {error !== null && (
+        <div className="mx-3 mb-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-2 text-xs text-rose-700 dark:text-rose-300">
+          {error}
+        </div>
+      )}
+
+      <div className="flex-1 space-y-1 overflow-y-auto px-2 pb-3">
+        {loading && threads.length === 0 ? (
+          <div className="px-3 py-8 text-center text-xs text-[var(--text-muted)]">
+            加载会话列表...
+          </div>
+        ) : filtered.length === 0 ? (
+          <div className="px-3 py-8 text-center text-xs text-[var(--text-muted)]">
+            {query.trim() ? "没有匹配的会话" : "暂无历史会话，点击上方新建"}
+          </div>
+        ) : (
+          filtered.map((item) => {
+            const active = item.thread_id === activeThreadId;
+            const isEditing = editingId === item.thread_id;
+            const isDeleting = confirmDeleteId === item.thread_id;
+
+            return (
+              <div
+                key={item.thread_id}
+                onClick={() => {
+                  if (!isEditing) {
+                    onSelect(item.thread_id);
+                  }
+                }}
+                className={cn(
+                  "group relative cursor-pointer rounded-lg border px-2.5 py-2 transition",
+                  active
+                    ? "border-indigo-500/35 bg-[var(--accent-soft)]"
+                    : "border-transparent hover:border-[var(--border-default)] hover:bg-[var(--bg-subtle)]",
+                )}
+              >
+                {isEditing ? (
+                  <div
+                    className="flex items-center gap-1"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <input
+                      type="text"
+                      value={draftTitle}
+                      onChange={(e) => setDraftTitle(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          void commitRename(item.thread_id);
+                        } else if (e.key === "Escape") {
+                          setEditingId(null);
+                        }
+                      }}
+                      autoFocus
+                      className="h-6.5 flex-1 rounded border border-[var(--accent)] bg-[var(--bg-surface)] px-1.5 text-xs text-[var(--text-primary)] outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void commitRename(item.thread_id)}
+                      className="inline-flex h-6 w-6 items-center justify-center rounded bg-[var(--accent)] text-white"
+                    >
+                      <Check className="h-3 w-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditingId(null)}
+                      className="inline-flex h-6 w-6 items-center justify-center rounded border border-[var(--border-default)] text-[var(--text-muted)]"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <div className="flex items-start justify-between gap-1.5">
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <MessageSquare className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                        <span className="truncate text-xs font-medium text-[var(--text-primary)]">
+                          {item.title}
+                        </span>
+                      </div>
+
+                      <div
+                        className={cn(
+                          "flex shrink-0 items-center gap-0.5",
+                          isDeleting
+                            ? "opacity-100"
+                            : "opacity-0 transition group-hover:opacity-100",
+                        )}
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {isDeleting ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setConfirmDeleteId(null);
+                                void onDelete(item.thread_id);
+                              }}
+                              className="rounded bg-rose-600 px-1.5 py-0.5 text-[10px] font-medium text-white hover:bg-rose-700"
+                            >
+                              确认删
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(null)}
+                              className="rounded px-1 py-0.5 text-[10px] text-[var(--text-muted)] hover:bg-[var(--bg-surface)]"
+                            >
+                              取消
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              title="重命名"
+                              onClick={() => {
+                                setEditingId(item.thread_id);
+                                setDraftTitle(item.title);
+                                setConfirmDeleteId(null);
+                              }}
+                              className="inline-flex h-5.5 w-5.5 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]"
+                            >
+                              <Pencil className="h-3 w-3" />
+                            </button>
+                            <button
+                              type="button"
+                              title="删除会话"
+                              onClick={() => setConfirmDeleteId(item.thread_id)}
+                              className="inline-flex h-5.5 w-5.5 items-center justify-center rounded text-[var(--text-muted)] hover:bg-rose-500/15 hover:text-rose-600"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="mt-1.5 flex items-center justify-between gap-2 pl-5 text-[11px] text-[var(--text-muted)]">
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        {item.status === "awaiting_approval" && (
+                          <span className="rounded bg-amber-500/15 px-1.5 py-0.25 text-[10px] font-medium text-amber-700 dark:text-amber-300">
+                            待审批
+                          </span>
+                        )}
+                        {item.status === "running" && (
+                          <span className="rounded bg-indigo-500/15 px-1.5 py-0.25 text-[10px] font-medium text-indigo-700 dark:text-indigo-300">
+                            运行中
+                          </span>
+                        )}
+                        {item.status === "error" && (
+                          <span className="rounded bg-rose-500/15 px-1.5 py-0.25 text-[10px] font-medium text-rose-700 dark:text-rose-300">
+                            异常
+                          </span>
+                        )}
+                        {item.dataset_id !== null && (
+                          <span className="inline-flex max-w-24 items-center gap-0.5 truncate rounded bg-[var(--bg-canvas)] px-1.5 py-0.25 font-mono text-[10px] text-[var(--text-secondary)]">
+                            <Database className="h-2.5 w-2.5 shrink-0" />
+                            <span className="truncate">{item.dataset_id}</span>
+                          </span>
+                        )}
+                      </div>
+                      <span className="shrink-0">
+                        {formatRelativeTime(item.updated_at)}
+                      </span>
+                    </div>
+                  </>
+                )}
+              </div>
+            );
+          })
+        )}
+      </div>
+    </div>
+  );
+}

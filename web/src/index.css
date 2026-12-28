@@ -1,0 +1,180 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --bg-canvas: #f8fafc;
+  --bg-surface: #ffffff;
+  --bg-subtle: #f1f5f9;
+  --bg-elevated: #ffffff;
+  --border-default: #e2e8f0;
+  --border-strong: #cbd5e1;
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+  --accent: #4f46e5;
+  --accent-hover: #4338ca;
+  --accent-soft: #eef2ff;
+  --chem: #059669;
+  --chem-soft: #ecfdf5;
+  --warn: #d97706;
+  --warn-soft: #fffbeb;
+  --danger: #e11d48;
+  --danger-soft: #fff1f2;
+}
+
+.dark {
+  --bg-canvas: #0b1120;
+  --bg-surface: #111827;
+  --bg-subtle: #1e293b;
+  --bg-elevated: #172033;
+  --border-default: #1f2937;
+  --border-strong: #334155;
+  --text-primary: #f1f5f9;
+  --text-secondary: #cbd5e1;
+  --text-muted: #94a3b8;
+  --accent: #6366f1;
+  --accent-hover: #818cf8;
+  --accent-soft: rgba(99, 102, 241, 0.16);
+  --chem: #10b981;
+  --chem-soft: rgba(16, 185, 129, 0.15);
+  --warn: #f59e0b;
+  --warn-soft: rgba(245, 158, 11, 0.15);
+  --danger: #fb7185;
+  --danger-soft: rgba(244, 63, 94, 0.15);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family:
+    "Inter",
+    -apple-system,
+    BlinkMacSystemFont,
+    "PingFang SC",
+    "Hiragino Sans GB",
+    "Microsoft YaHei",
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+code,
+pre,
+.font-mono {
+  font-family:
+    "JetBrains Mono",
+    "SFMono-Regular",
+    Menlo,
+    Monaco,
+    Consolas,
+    monospace;
+}
+
+/* Custom thin scrollbars for dense workbench panes */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+/* Markdown prose inside chat replies */
+.pf-prose {
+  font-size: 0.925rem;
+  line-height: 1.68;
+  color: var(--text-primary);
+}
+
+.pf-prose h1,
+.pf-prose h2,
+.pf-prose h3,
+.pf-prose h4 {
+  font-weight: 600;
+  margin-top: 1.1em;
+  margin-bottom: 0.45em;
+  line-height: 1.35;
+  color: var(--text-primary);
+}
+
+.pf-prose h3 {
+  font-size: 1rem;
+}
+
+.pf-prose h4 {
+  font-size: 0.925rem;
+}
+
+.pf-prose p {
+  margin: 0.55em 0;
+}
+
+.pf-prose ul,
+.pf-prose ol {
+  margin: 0.5em 0;
+  padding-left: 1.35em;
+}
+
+.pf-prose ul {
+  list-style-type: disc;
+}
+
+.pf-prose ol {
+  list-style-type: decimal;
+}
+
+.pf-prose li {
+  margin: 0.25em 0;
+}
+
+.pf-prose pre {
+  margin: 0.7em 0;
+  padding: 0.75rem 0.9rem;
+  border-radius: 0.625rem;
+  background-color: var(--bg-subtle);
+  border: 1px solid var(--border-default);
+  overflow-x: auto;
+  font-size: 0.8rem;
+  line-height: 1.5;
+}
+
+.pf-prose :not(pre) > code {
+  padding: 0.12rem 0.36rem;
+  border-radius: 0.35rem;
+  background-color: var(--bg-subtle);
+  border: 1px solid var(--border-default);
+  font-size: 0.82em;
+}
+
+.pf-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.85em 0;
+  font-size: 0.82rem;
+  display: block;
+  overflow-x: auto;
+}
+
+.pf-prose th,
+.pf-prose td {
+  border: 1px solid var(--border-default);
+  padding: 0.45rem 0.65rem;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.pf-prose th {
+  background-color: var(--bg-subtle);
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.pf-prose blockquote {
+  margin: 0.7em 0;
+  padding: 0.35rem 0.85rem;
+  border-left: 3px solid var(--accent);
+  background-color: var(--bg-subtle);
+  border-radius: 0 0.5rem 0.5rem 0;
+  color: var(--text-secondary);
+}

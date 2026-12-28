@@ -621,7 +621,7 @@ def _after_critic(state: MultiState) -> list[Send] | Literal["Reporter"]:
     return _dispatch(state, [task for task in state["tasks"] if task.id in retry])
 
 
-def _issue_details(issues: list[CriticIssue]) -> list[str]:
+def issue_details(issues: list[CriticIssue]) -> list[str]:
     details = []
     for issue in issues:
         match issue.kind:
@@ -937,7 +937,7 @@ def build_multi_graph(
         if state["issues"]:
             sections.append(
                 "仍未通过核查的子任务："
-                + "；".join(_issue_details(state["issues"]))
+                + "；".join(issue_details(state["issues"]))
                 + "。"
             )
         if unverified:

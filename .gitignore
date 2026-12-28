@@ -39,6 +39,10 @@ data/artifacts/
 *.swp
 *.swo
 
+# 前端构建产物与依赖
+web/node_modules/
+web/dist/
+
 # 日志和系统文件
 *.log
 .DS_Store

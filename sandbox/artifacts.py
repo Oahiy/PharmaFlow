@@ -1,6 +1,7 @@
 """Validate the Docker output archive and publish complete chart batches."""
 
 import json
+import shutil
 import tarfile
 from collections.abc import Iterable
 from io import BytesIO
@@ -122,3 +123,9 @@ def find_artifact(thread_id: UUID, artifact_id: UUID) -> Path | None:
     thread_dir = ARTIFACTS_DIR / str(thread_id)
     # Published batch directories begin with a hex digit, while staging is hidden.
     return next(thread_dir.glob(f"[0-9a-f]*/{artifact_id}.png"), None)
+
+
+def delete_thread_artifacts(thread_id: UUID) -> None:
+    thread_dir = ARTIFACTS_DIR / str(thread_id)
+    if thread_dir.is_dir():
+        shutil.rmtree(thread_dir)

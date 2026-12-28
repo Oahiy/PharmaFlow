@@ -3,7 +3,7 @@
 import json
 import logging
 from collections import defaultdict
-from collections.abc import AsyncGenerator, Callable, Iterator
+from collections.abc import AsyncGenerator, Awaitable, Callable, Iterator
 from contextlib import aclosing
 from typing import TYPE_CHECKING
 from uuid import UUID
@@ -12,25 +12,31 @@ from fastapi.responses import StreamingResponse
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.runnables import RunnableConfig
 from langchain_core.runnables.schema import StreamEvent
+from langgraph.store.base import BaseStore
 from starlette.types import Receive, Scope, Send
 
 from agent.approvals import ApprovalInterrupt
 from sandbox.tool import sandbox_worker_scope
 
 from .schemas import (
+    CriticEvent,
     Done,
     InterruptEvent,
     InvalidToolCallEvent,
     Node,
     PendingApproval,
+    PlanEvent,
     ResumeRequest,
     RunError,
     RunRequest,
     Token,
     ToolCallEvent,
     ToolResult,
+    build_ae_comparison_payload,
+    summarize_issues,
     tool_artifacts,
 )
+from .workbench import ThreadStatus, touch_thread_record
 
 if TYPE_CHECKING:
     from langgraph.graph.state import CompiledStateGraph
@@ -40,13 +46,20 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 type TurnTracer = Callable[[UUID], RunnableConfig]
+type OnCloseCallback = Callable[[], Awaitable[None]]
 
 
 class RunResponse(StreamingResponse):
     media_type = "text/event-stream"
 
-    def __init__(self, frames: AsyncGenerator[str, None]):
+    def __init__(
+        self,
+        frames: AsyncGenerator[str, None],
+        *,
+        on_close: OnCloseCallback | None = None,
+    ):
         self.frames = frames
+        self._on_close = on_close
         super().__init__(
             frames, headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
         )
@@ -54,8 +67,12 @@ class RunResponse(StreamingResponse):
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         # A disconnect during send() leaves the generator suspended at yield.
         # Stop the graph before the request-scoped database lock is released.
-        async with sandbox_worker_scope(), aclosing(self.frames):
-            await super().__call__(scope, receive, send)
+        try:
+            async with sandbox_worker_scope(), aclosing(self.frames):
+                await super().__call__(scope, receive, send)
+        finally:
+            if self._on_close is not None:
+                await self._on_close()
 
 
 def is_graph_node(event: StreamEvent, subgraphs: set[str]) -> bool:
@@ -126,6 +143,33 @@ def node_frame(
     return Node(node=name, subtask_id=subtask_id, **details).encode()
 
 
+def plan_frame(output: dict) -> str:
+    return PlanEvent(
+        tasks=output["tasks"],
+        ae_query=output.get("ae_query"),
+        recalled_template=output.get("recalled_template"),
+    ).encode()
+
+
+def critic_frame(node: str, output: dict) -> str:
+    from agent.graph import MAX_CRITIC_RETURNS
+
+    issues = output["issues"]
+    passes = output["critique_passes"]
+    comparison = output.get("ae_comparison")
+    assert node in {"Critic", "ReviewAEEvidence"}
+    return CriticEvent(
+        node=node,
+        passed=not issues,
+        critique_passes=passes,
+        will_retry=bool(issues) and passes <= MAX_CRITIC_RETURNS,
+        issues=summarize_issues(issues),
+        ae_comparison=None
+        if comparison is None
+        else build_ae_comparison_payload(comparison),
+    ).encode()
+
+
 def pending_approval(snapshot: "StateSnapshot") -> PendingApproval | None:
     if not snapshot.interrupts:
         return None
@@ -144,6 +188,27 @@ def interrupt_frame(thread_id: UUID, approval: PendingApproval) -> str:
     ).encode()
 
 
+async def _set_status(
+    store: BaseStore | None,
+    user_id: str,
+    thread_id: UUID,
+    status: ThreadStatus,
+    *,
+    message: str | None = None,
+    dataset_id: str | None = None,
+) -> None:
+    if store is None:
+        return
+    await touch_thread_record(
+        store,
+        user_id,
+        thread_id,
+        status=status,
+        message=message,
+        dataset_id=dataset_id,
+    )
+
+
 async def stream_run(
     graph: "CompiledStateGraph",
     thread_id: UUID,
@@ -151,16 +216,37 @@ async def stream_run(
     *,
     trace_for_thread: TurnTracer | None,
     snapshot: "StateSnapshot | None" = None,
+    store: BaseStore | None = None,
+    state_tracker: dict[str, bool] | None = None,
 ) -> AsyncGenerator[str, None]:
     from langgraph.types import Command
 
     from agent.graph import is_multi_graph, resume_config, turn_recursion_limit
+    from agent.multi import CRITIC, PLANNER, REVIEW_AE
 
     multi = is_multi_graph(graph)
     thread_config: RunnableConfig = {
         "configurable": {"thread_id": str(thread_id), "user_id": request.user_id},
     }
+
+    async def mark_final(status: ThreadStatus) -> None:
+        await _set_status(store, request.user_id, thread_id, status)
+        if state_tracker is not None:
+            state_tracker["finalized"] = True
+
     try:
+        if isinstance(request, RunRequest):
+            await _set_status(
+                store,
+                request.user_id,
+                thread_id,
+                "running",
+                message=request.message,
+                dataset_id=request.dataset_id,
+            )
+        else:
+            await _set_status(store, request.user_id, thread_id, "running")
+
         if snapshot is None:
             snapshot = await graph.aget_state(thread_config)
         turn: TurnInput | Command
@@ -185,6 +271,7 @@ async def stream_run(
         if isinstance(request, RunRequest) and snapshot.next:
             approval = pending_approval(snapshot)
             if approval is not None:
+                await mark_final("awaiting_approval")
                 yield interrupt_frame(thread_id, approval)
                 return
             # The recovered reply belongs to the previous user message.
@@ -206,6 +293,7 @@ async def stream_run(
                             yield frame
             approval = pending_approval(await graph.aget_state(thread_config))
             if approval is not None:
+                await mark_final("awaiting_approval")
                 yield interrupt_frame(thread_id, approval)
                 return
 
@@ -242,24 +330,39 @@ async def stream_run(
                         emitted_results[scope].add(result.tool_call_id)
                         yield tool_result(result, name, subtask_id).encode()
                 elif kind == "on_chain_end" and is_graph_node(event, subgraphs):
+                    output = data["output"]
+                    if multi and name == PLANNER and isinstance(output, dict):
+                        yield plan_frame(output)
+                    elif (
+                        multi
+                        and name in {CRITIC, REVIEW_AE}
+                        and isinstance(output, dict)
+                    ):
+                        yield critic_frame(name, output)
                     key = "worker_messages" if multi else "messages"
                     if multi and name == "react":
                         emitted_results[scope].clear()
-                        for frame in tool_calls(data["output"][key][0], subtask_id):
+                        for frame in tool_calls(output[key][0], subtask_id):
                             yield frame
-                    for result in node_tool_results(data["output"], key):
+                    for result in node_tool_results(output, key):
                         if result.tool_call_id not in emitted_results[scope]:
                             emitted_results[scope].add(result.tool_call_id)
                             yield tool_result(result, result.name, subtask_id).encode()
         latest = await graph.aget_state(thread_config)
         approval = pending_approval(latest)
         if approval is not None:
+            await mark_final("awaiting_approval")
             yield interrupt_frame(thread_id, approval)
         else:
             if latest.next:
                 raise RuntimeError(f"会话流结束时仍有待执行节点：{latest.next!r}")
             last_message = latest.values["messages"][-1]
+            await mark_final("idle")
             yield Done(thread_id=thread_id, final_response=last_message.text).encode()
     except Exception as exc:
         logger.exception("会话 %s 运行失败", thread_id)
+        try:
+            await mark_final("error")
+        except Exception:
+            logger.exception("更新会话 %s 错误状态失败", thread_id)
         yield RunError(detail=f"{type(exc).__name__}: {exc}").encode()
