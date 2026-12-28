@@ -31,24 +31,24 @@ export function PropertyRadarChart({
   const rings = [0.25, 0.5, 0.75, 1];
 
   return (
-    <div className="rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)]/70 p-3">
-      <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+    <div className="apple-card rounded-2xl p-3.5">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs">
         <span className="font-semibold text-[var(--text-primary)]">
           6 维理化性质对比雷达图
         </span>
         <div className="flex items-center gap-3 text-[10px] text-[var(--text-secondary)]">
           <span className="inline-flex items-center gap-1">
-            <span className="h-2 w-2 rounded-full border border-slate-500 bg-slate-400/40" />
+            <span className="h-2 w-2 rounded-full border border-[#86868B] bg-[#86868B]/35" />
             母核
           </span>
           <span className="inline-flex items-center gap-1">
-            <span className="h-2 w-2 rounded-full bg-emerald-500" />
+            <span className="h-2 w-2 rounded-full bg-[#28CD41]" />
             {targetLabel}
           </span>
         </div>
       </div>
 
-      <div className="flex flex-col items-center gap-2 sm:flex-row">
+      <div className="flex flex-col items-center gap-2.5 sm:flex-row">
         <svg
           viewBox="0 0 280 224"
           className="h-48 w-60 shrink-0 select-none"
@@ -68,7 +68,7 @@ export function PropertyRadarChart({
                 fill="none"
                 stroke="currentColor"
                 strokeWidth={0.75}
-                className="text-[var(--border-strong)] opacity-55"
+                className="text-[var(--border-strong)] opacity-60"
               />
             );
           })}
@@ -83,15 +83,15 @@ export function PropertyRadarChart({
               y2={pt.y}
               stroke="currentColor"
               strokeWidth={0.75}
-              className="text-[var(--border-strong)] opacity-55"
+              className="text-[var(--border-strong)] opacity-60"
             />
           ))}
 
           {/* Parent polygon */}
           <polygon
             points={pointsToPolygon(model.parentPoints)}
-            fill="rgba(100, 116, 139, 0.16)"
-            stroke="#64748b"
+            fill="rgba(134, 134, 139, 0.16)"
+            stroke="#86868B"
             strokeWidth={1.6}
             strokeDasharray="4 2.5"
           />
@@ -99,8 +99,8 @@ export function PropertyRadarChart({
           {/* Candidate polygon */}
           <polygon
             points={pointsToPolygon(model.targetPoints)}
-            fill="rgba(16, 185, 129, 0.22)"
-            stroke="#059669"
+            fill="rgba(52, 199, 89, 0.22)"
+            stroke="#248A3D"
             strokeWidth={2}
           />
 
@@ -111,9 +111,9 @@ export function PropertyRadarChart({
               cx={pt.x}
               cy={pt.y}
               r={3}
-              fill="#059669"
+              fill="#28CD41"
               stroke="#ffffff"
-              strokeWidth={1}
+              strokeWidth={1.2}
             />
           ))}
 
@@ -132,7 +132,7 @@ export function PropertyRadarChart({
           ))}
         </svg>
 
-        <div className="grid flex-1 grid-cols-2 gap-1.5 text-[10px] w-full">
+        <div className="tabular-nums grid w-full flex-1 grid-cols-2 gap-1.5 text-[10px]">
           {model.metrics.map((metric) => {
             const delta = metric.targetValue - metric.parentValue;
             const digits =
@@ -148,7 +148,7 @@ export function PropertyRadarChart({
             return (
               <div
                 key={metric.key}
-                className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 py-1.5"
+                className="rounded-xl bg-[var(--bg-subtle)] px-2.5 py-1.5"
               >
                 <div className="text-[var(--text-muted)]">
                   {metric.label} {metric.unit}
@@ -160,7 +160,7 @@ export function PropertyRadarChart({
                   <span
                     className={
                       improved
-                        ? "text-emerald-600 dark:text-emerald-400"
+                        ? "font-medium text-[var(--chem)]"
                         : "text-[var(--text-muted)]"
                     }
                   >

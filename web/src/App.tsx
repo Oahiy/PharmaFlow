@@ -161,6 +161,29 @@ function WorkbenchShell() {
     },
   });
 
+  useEffect(() => {
+    const handleGlobalKeyDown = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey) {
+        return;
+      }
+      const key = e.key.toLowerCase();
+      if (!e.shiftKey && key === "b") {
+        e.preventDefault();
+        setLeftOpen((v) => !v);
+      } else if (!e.shiftKey && key === "i") {
+        e.preventDefault();
+        setRightOpen((v) => !v);
+      } else if (e.shiftKey && key === "o") {
+        e.preventDefault();
+        if (!createThreadMutation.isPending) {
+          createThreadMutation.mutate();
+        }
+      }
+    };
+    window.addEventListener("keydown", handleGlobalKeyDown);
+    return () => window.removeEventListener("keydown", handleGlobalKeyDown);
+  }, [createThreadMutation]);
+
   const renameThreadMutation = useMutation({
     mutationFn: ({ threadId, title }: { threadId: string; title: string }) =>
       api.renameThread(threadId, { user_id: userId, title }),
@@ -496,7 +519,9 @@ function WorkbenchShell() {
                   }}
                 />
               </Panel>
-              <PanelResizeHandle className="w-1 bg-transparent transition hover:bg-[var(--accent)]/40 active:bg-[var(--accent)]" />
+              <PanelResizeHandle className="group relative flex w-1.5 items-center justify-center bg-transparent outline-none">
+                <div className="h-full w-px bg-[var(--border-default)] transition-colors group-hover:bg-[var(--accent)]/50 group-data-[resize-handle-active]:bg-[var(--accent)]" />
+              </PanelResizeHandle>
             </>
           )}
 
@@ -540,7 +565,9 @@ function WorkbenchShell() {
 
           {rightOpen && (
             <>
-              <PanelResizeHandle className="w-1 bg-transparent transition hover:bg-[var(--accent)]/40 active:bg-[var(--accent)]" />
+              <PanelResizeHandle className="group relative flex w-1.5 items-center justify-center bg-transparent outline-none">
+                <div className="h-full w-px bg-[var(--border-default)] transition-colors group-hover:bg-[var(--accent)]/50 group-data-[resize-handle-active]:bg-[var(--accent)]" />
+              </PanelResizeHandle>
               <Panel
                 id="workspace"
                 defaultSize={32}

@@ -88,10 +88,19 @@ export function ApprovalTab({
 
   const currentThresholds: LipinskiThresholds = useMemo(
     () => ({
-      max_mw: Number.isFinite(Number(maxMw)) && Number(maxMw) > 0 ? Number(maxMw) : 500,
+      max_mw:
+        Number.isFinite(Number(maxMw)) && Number(maxMw) > 0
+          ? Number(maxMw)
+          : 500,
       max_logp: Number.isFinite(Number(maxLogp)) ? Number(maxLogp) : 5,
-      max_hbd: Number.isInteger(Number(maxHbd)) && Number(maxHbd) >= 0 ? Number(maxHbd) : 5,
-      max_hba: Number.isInteger(Number(maxHba)) && Number(maxHba) >= 0 ? Number(maxHba) : 10,
+      max_hbd:
+        Number.isInteger(Number(maxHbd)) && Number(maxHbd) >= 0
+          ? Number(maxHbd)
+          : 5,
+      max_hba:
+        Number.isInteger(Number(maxHba)) && Number(maxHba) >= 0
+          ? Number(maxHba)
+          : 10,
       max_violations:
         Number.isInteger(Number(maxViolations)) &&
         Number(maxViolations) >= 0 &&
@@ -177,13 +186,15 @@ export function ApprovalTab({
 
   if (pendingApproval === null || parent === null) {
     return (
-      <div className="py-12 px-4 text-center">
-        <ShieldCheck className="mx-auto mb-2.5 h-8 w-8 text-[var(--text-muted)]" />
-        <p className="text-xs font-medium text-[var(--text-primary)]">
+      <div className="px-4 py-14 text-center">
+        <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--chem-soft)] text-[var(--chem)]">
+          <ShieldCheck className="h-5 w-5" />
+        </div>
+        <p className="text-[13px] font-semibold text-[var(--text-primary)]">
           当前无待审批的分子改造方案
         </p>
-        <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-muted)]">
-          当 MolAnalyst 为高 LogP 先导分子枚举类似物并触发子图级 <code>interrupt()</code> 暂停时，审批工作台将自动呈现母核与类似物的 2D 差异高亮结构、性质雷达图及模板配置。
+        <p className="mt-1.5 text-[11.5px] leading-relaxed text-[var(--text-muted)]">
+          当 MolAnalyst 为高 LogP 先导分子枚举类似物并触发子图级 <code>interrupt()</code> 暂停时，审批工作台将自动呈现母核与类似物的 2D 差异高亮结构、6 维性质雷达图及模板沉淀。
         </p>
       </div>
     );
@@ -253,36 +264,36 @@ export function ApprovalTab({
   const parentSvg = svgBySmiles.get(parent.smiles);
 
   return (
-    <div className="space-y-3 p-3.5">
+    <div className="space-y-3 px-3.5 pb-5 pt-1.5">
       {/* Header notice */}
-      <div className="rounded-xl border border-amber-500/40 bg-[var(--warn-soft)] p-3 text-xs text-amber-950 dark:text-amber-200">
+      <div className="rounded-2xl border border-[var(--warn-vivid)]/35 bg-[var(--warn-soft)] p-3.5 text-xs text-[var(--text-primary)]">
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 font-semibold">
-            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+          <div className="flex items-center gap-1.5 font-semibold text-[var(--warn)]">
+            <AlertTriangle className="h-4 w-4 shrink-0" />
             <span>分子改造人工审批（已暂停待确认）</span>
           </div>
-          <span className="rounded-full bg-amber-600/15 px-2 py-0.5 text-[10px] font-semibold">
+          <span className="tabular-nums rounded-full bg-[var(--warn-vivid)]/18 px-2.5 py-0.5 text-[10px] font-semibold text-[var(--warn)]">
             已选 {selectedCount} 项
           </span>
         </div>
-        <p className="mt-1 text-[11px] opacity-90">
+        <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-secondary)]">
           勾选或编辑待批准的 SMILES（提交后由 RDKit 重新计算理化描述符与 Lipinski/PAINS，无需重跑前序 LLM 排序）。
         </p>
       </div>
 
       {/* Parent reference card */}
-      <div className="rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)]/70 p-2.5">
-        <div className="mb-1.5 flex items-center justify-between text-xs">
+      <div className="apple-card rounded-2xl p-3">
+        <div className="mb-2 flex items-center justify-between text-xs">
           <span className="font-semibold text-[var(--text-primary)]">
             母核先导分子（基准）
           </span>
-          <span className="font-mono text-[10px] text-[var(--text-secondary)]">
+          <span className="tabular-nums font-mono text-[10px] text-[var(--text-secondary)]">
             MW {parent.mw.toFixed(1)} · LogP {parent.logp.toFixed(3)} · QED{" "}
             {parent.qed.toFixed(3)}
           </span>
         </div>
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-24 w-36 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-slate-200 bg-white p-1">
+        <div className="flex items-center gap-3">
+          <div className="flex h-24 w-36 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-black/[0.06] bg-white p-1">
             {parentSvg?.svg ? (
               <div
                 className="h-full w-full [&_svg]:h-full [&_svg]:w-full"
@@ -291,17 +302,17 @@ export function ApprovalTab({
                 }}
               />
             ) : (
-              <Loader2 className="h-4 w-4 animate-spin text-slate-400" />
+              <Loader2 className="h-4 w-4 animate-spin text-[#86868B]" />
             )}
           </div>
-          <div className="min-w-0 flex-1 space-y-1 text-[11px]">
+          <div className="min-w-0 flex-1 space-y-1.5 text-[11px]">
             <div
               title={parent.smiles}
-              className="truncate rounded bg-[var(--bg-surface)] px-2 py-1 font-mono text-[10px] text-[var(--text-primary)]"
+              className="truncate rounded-lg bg-[var(--bg-subtle)] px-2.5 py-1 font-mono text-[10px] text-[var(--text-primary)]"
             >
               {parent.smiles}
             </div>
-            <div className="grid grid-cols-3 gap-1 text-[10px] text-[var(--text-secondary)]">
+            <div className="tabular-nums grid grid-cols-3 gap-1 text-[10px] text-[var(--text-secondary)]">
               <span>TPSA {parent.tpsa.toFixed(1)}</span>
               <span>HBD {parent.hbd}</span>
               <span>HBA {parent.hba}</span>
@@ -310,7 +321,7 @@ export function ApprovalTab({
         </div>
 
         {pendingApproval.proposal.rationale && (
-          <div className="mt-2 border-t border-[var(--border-default)] pt-1.5">
+          <div className="mt-2.5 border-t border-[var(--border-default)] pt-2">
             <button
               type="button"
               onClick={() => setShowRationale((v) => !v)}
@@ -324,7 +335,7 @@ export function ApprovalTab({
               查看模型排序说明
             </button>
             {showRationale && (
-              <p className="mt-1 whitespace-pre-wrap text-[11px] leading-relaxed text-[var(--text-secondary)]">
+              <p className="mt-1.5 whitespace-pre-wrap text-[11px] leading-relaxed text-[var(--text-secondary)]">
                 {pendingApproval.proposal.rationale}
               </p>
             )}
@@ -348,14 +359,14 @@ export function ApprovalTab({
 
       {/* Candidate analog list */}
       <div className="space-y-2">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between px-0.5">
           <span className="text-xs font-semibold text-[var(--text-primary)]">
             候选类似物清单（差异官能团自动高亮）
           </span>
           <button
             type="button"
             onClick={addCustomCandidate}
-            className="inline-flex items-center gap-1 rounded-md border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+            className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-soft)] px-2.5 py-0.75 text-[11px] font-medium text-[var(--accent)] transition hover:bg-[var(--accent)] hover:text-white active:scale-95"
           >
             <Plus className="h-3 w-3" />
             自定义分子
@@ -374,12 +385,9 @@ export function ApprovalTab({
               key={cand.id}
               onClick={() => setFocusedId(cand.id)}
               className={cn(
-                "rounded-xl border p-2.5 text-xs transition",
-                cand.selected
-                  ? "border-emerald-500/45 bg-[var(--chem-soft)]/50"
-                  : isFocused
-                    ? "border-indigo-500/40 bg-[var(--accent-soft)]/40"
-                    : "border-[var(--border-default)] bg-[var(--bg-canvas)]/60",
+                "apple-card cursor-pointer rounded-2xl p-3 text-xs transition-all",
+                cand.selected && "ring-[1.5px] ring-[var(--chem-vivid)]/55",
+                !cand.selected && isFocused && "ring-[1.5px] ring-[var(--accent)]/40",
               )}
             >
               <div className="flex items-start justify-between gap-2">
@@ -395,13 +403,13 @@ export function ApprovalTab({
                       updateCandidate(cand.id, { selected: !cand.selected })
                     }
                     className={cn(
-                      "flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded border transition",
+                      "flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-[6px] border transition",
                       cand.selected
-                        ? "border-emerald-600 bg-emerald-600 text-white"
+                        ? "border-[var(--chem)] bg-[var(--chem)] text-white"
                         : "border-[var(--border-strong)] bg-[var(--bg-surface)]",
                     )}
                   >
-                    {cand.selected && <Check className="h-3 w-3" />}
+                    {cand.selected && <Check className="h-3 w-3 stroke-[2.5]" />}
                   </button>
                   <span className="truncate font-semibold text-[var(--text-primary)]">
                     #{index + 1} · {cand.ruleDescription}
@@ -410,12 +418,12 @@ export function ApprovalTab({
 
                 <div className="flex shrink-0 items-center gap-1">
                   {cand.recommended && (
-                    <span className="rounded-full bg-indigo-500/12 px-1.5 py-0.25 text-[10px] font-medium text-indigo-700 dark:text-indigo-300">
+                    <span className="rounded-full bg-[var(--accent-soft)] px-2 py-0.25 text-[10px] font-medium text-[var(--accent)]">
                       推荐
                     </span>
                   )}
                   {edited && (
-                    <span className="rounded-full bg-amber-500/15 px-1.5 py-0.25 text-[10px] font-medium text-amber-800 dark:text-amber-300">
+                    <span className="rounded-full bg-[var(--warn-soft)] px-2 py-0.25 text-[10px] font-medium text-[var(--warn)]">
                       已编辑
                     </span>
                   )}
@@ -426,7 +434,7 @@ export function ApprovalTab({
                       setFocusedId(cand.id);
                       setEditingCandidateId(cand.id);
                     }}
-                    className="inline-flex items-center gap-1 rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 py-0.5 text-[10px] font-medium text-[var(--accent)] hover:border-[var(--accent)]"
+                    className="inline-flex items-center gap-1 rounded-full bg-[var(--bg-subtle)] px-2.5 py-0.5 text-[10px] font-medium text-[var(--accent)] transition hover:bg-[var(--accent-soft)] active:scale-95"
                   >
                     <Pencil className="h-2.5 w-2.5" />
                     结构对比编辑
@@ -440,7 +448,7 @@ export function ApprovalTab({
                           prev.filter((item) => item.id !== cand.id),
                         );
                       }}
-                      className="inline-flex h-5.5 w-5.5 items-center justify-center rounded text-[var(--text-muted)] hover:bg-rose-500/15 hover:text-rose-600"
+                      className="inline-flex h-5.5 w-5.5 items-center justify-center rounded-md text-[var(--text-muted)] transition hover:bg-[var(--danger-soft)] hover:text-[var(--danger)]"
                     >
                       <Trash2 className="h-3 w-3" />
                     </button>
@@ -448,10 +456,10 @@ export function ApprovalTab({
                 </div>
               </div>
 
-              <div className="mt-2 flex gap-2.5">
-                <div className="relative flex h-24 w-36 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-slate-200 bg-white p-1">
+              <div className="mt-2.5 flex gap-3">
+                <div className="relative flex h-24 w-36 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-black/[0.06] bg-white p-1">
                   {invalidLocal ? (
-                    <span className="px-1 text-center text-[10px] text-rose-600">
+                    <span className="px-1 text-center text-[10px] text-[#D70015]">
                       非法 SMILES
                     </span>
                   ) : rendered?.svg ? (
@@ -462,10 +470,10 @@ export function ApprovalTab({
                       }}
                     />
                   ) : (
-                    <Loader2 className="h-4 w-4 animate-spin text-slate-400" />
+                    <Loader2 className="h-4 w-4 animate-spin text-[#86868B]" />
                   )}
                   {rendered && rendered.diffAtoms > 0 && (
-                    <span className="absolute bottom-1 right-1 inline-flex items-center gap-0.5 rounded bg-emerald-600/85 px-1 py-0.25 text-[9px] font-medium text-white">
+                    <span className="tabular-nums absolute bottom-1 right-1 inline-flex items-center gap-0.5 rounded-full bg-[#248A3D]/90 px-1.5 py-0.25 text-[9px] font-medium text-white">
                       <Sparkles className="h-2.5 w-2.5" />
                       {rendered.diffAtoms} 处改动
                     </span>
@@ -482,19 +490,19 @@ export function ApprovalTab({
                       updateCandidate(cand.id, { smiles: e.target.value })
                     }
                     className={cn(
-                      "h-7.5 w-full rounded-lg border bg-[var(--bg-surface)] px-2 font-mono text-[11px] text-[var(--text-primary)] outline-none",
+                      "h-8 w-full rounded-lg border bg-[var(--bg-canvas)] px-2.5 font-mono text-[11px] text-[var(--text-primary)] outline-none transition",
                       invalidLocal
-                        ? "border-rose-500"
-                        : "border-[var(--border-default)] focus:border-[var(--accent)]",
+                        ? "border-[var(--danger-vivid)]"
+                        : "border-[var(--border-default)] focus:border-[var(--accent)] focus:bg-[var(--bg-surface)] focus:ring-2 focus:ring-[var(--accent)]/15",
                     )}
                   />
 
                   {cand.baseProperties && !edited ? (
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[10px] text-[var(--text-secondary)]">
+                    <div className="tabular-nums flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[10px] text-[var(--text-secondary)]">
                       <span>MW {cand.baseProperties.mw.toFixed(1)}</span>
                       <span>LogP {cand.baseProperties.logp.toFixed(2)}</span>
                       {cand.deltaLogp !== null && (
-                        <span className="font-semibold text-emerald-700 dark:text-emerald-300">
+                        <span className="font-semibold text-[var(--chem)]">
                           ΔLogP {cand.deltaLogp >= 0 ? "+" : ""}
                           {cand.deltaLogp.toFixed(2)}
                         </span>
@@ -508,7 +516,7 @@ export function ApprovalTab({
                       </span>
                     </div>
                   ) : (
-                    <div className="text-[10px] text-[var(--text-muted)]">
+                    <div className="text-[10px] leading-relaxed text-[var(--text-muted)]">
                       点击「结构对比编辑」实时预检编辑后的描述符与雷达图，或在提交审批时由后端 RDKit 权威重算。
                     </div>
                   )}
@@ -520,7 +528,7 @@ export function ApprovalTab({
       </div>
 
       {/* Optional screening template persistence */}
-      <div className="rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)]/70 p-3 text-xs">
+      <div className="apple-card rounded-2xl p-3.5 text-xs">
         <div className="flex items-center justify-between gap-2">
           <label className="inline-flex cursor-pointer items-center gap-2 font-medium text-[var(--text-primary)]">
             <input
@@ -534,7 +542,7 @@ export function ApprovalTab({
               }}
               className="rounded border-[var(--border-strong)] accent-[var(--accent)]"
             />
-            <BookmarkCheck className="h-3.5 w-3.5 text-emerald-600" />
+            <BookmarkCheck className="h-3.5 w-3.5 text-[var(--chem)]" />
             <span>保存为靶点长期记忆筛选模板</span>
           </label>
 
@@ -553,22 +561,22 @@ export function ApprovalTab({
         </div>
 
         {templateExpanded && (
-          <div className="mt-2.5 space-y-2 border-t border-[var(--border-default)] pt-2.5">
+          <div className="mt-3 space-y-2.5 border-t border-[var(--border-default)] pt-3">
             <div>
-              <label className="mb-0.5 block text-[11px] text-[var(--text-secondary)]">
+              <label className="mb-1 block text-[11px] text-[var(--text-secondary)]">
                 靶点名称
               </label>
               <input
                 type="text"
                 value={target}
                 onChange={(e) => setTarget(e.target.value)}
-                className="h-8 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 font-mono text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                className="h-8 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 font-mono text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
+            <div className="tabular-nums grid grid-cols-2 gap-2">
               <div>
-                <label className="mb-0.5 block text-[11px] text-[var(--text-secondary)]">
+                <label className="mb-1 block text-[11px] text-[var(--text-secondary)]">
                   MW 上限 (Da)
                 </label>
                 <input
@@ -576,11 +584,11 @@ export function ApprovalTab({
                   step="any"
                   value={maxMw}
                   onChange={(e) => setMaxMw(e.target.value)}
-                  className="h-8 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                  className="h-8 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
                 />
               </div>
               <div>
-                <label className="mb-0.5 block text-[11px] text-[var(--text-secondary)]">
+                <label className="mb-1 block text-[11px] text-[var(--text-secondary)]">
                   LogP 上限
                 </label>
                 <input
@@ -588,14 +596,14 @@ export function ApprovalTab({
                   step="any"
                   value={maxLogp}
                   onChange={(e) => setMaxLogp(e.target.value)}
-                  className="h-8 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                  className="h-8 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
                 />
               </div>
             </div>
 
-            <div className="grid grid-cols-3 gap-2">
+            <div className="tabular-nums grid grid-cols-3 gap-2">
               <div>
-                <label className="mb-0.5 block text-[11px] text-[var(--text-secondary)]">
+                <label className="mb-1 block text-[11px] text-[var(--text-secondary)]">
                   HBD
                 </label>
                 <input
@@ -603,11 +611,11 @@ export function ApprovalTab({
                   min={0}
                   value={maxHbd}
                   onChange={(e) => setMaxHbd(e.target.value)}
-                  className="h-8 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2 text-xs text-[var(--text-primary)] outline-none"
+                  className="h-8 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 text-xs text-[var(--text-primary)] outline-none"
                 />
               </div>
               <div>
-                <label className="mb-0.5 block text-[11px] text-[var(--text-secondary)]">
+                <label className="mb-1 block text-[11px] text-[var(--text-secondary)]">
                   HBA
                 </label>
                 <input
@@ -615,11 +623,11 @@ export function ApprovalTab({
                   min={0}
                   value={maxHba}
                   onChange={(e) => setMaxHba(e.target.value)}
-                  className="h-8 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2 text-xs text-[var(--text-primary)] outline-none"
+                  className="h-8 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 text-xs text-[var(--text-primary)] outline-none"
                 />
               </div>
               <div>
-                <label className="mb-0.5 block text-[11px] text-[var(--text-secondary)]">
+                <label className="mb-1 block text-[11px] text-[var(--text-secondary)]">
                   允许违规
                 </label>
                 <input
@@ -628,20 +636,20 @@ export function ApprovalTab({
                   max={4}
                   value={maxViolations}
                   onChange={(e) => setMaxViolations(e.target.value)}
-                  className="h-8 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2 text-xs text-[var(--text-primary)] outline-none"
+                  className="h-8 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 text-xs text-[var(--text-primary)] outline-none"
                 />
               </div>
             </div>
 
             <div>
-              <label className="mb-0.5 block text-[11px] text-[var(--text-secondary)]">
+              <label className="mb-1 block text-[11px] text-[var(--text-secondary)]">
                 检索词（每行一项）
               </label>
               <textarea
                 rows={2}
                 value={searchTermsText}
                 onChange={(e) => setSearchTermsText(e.target.value)}
-                className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] p-2 text-xs text-[var(--text-primary)] outline-none"
+                className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] p-2.5 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
               />
             </div>
           </div>
@@ -652,7 +660,7 @@ export function ApprovalTab({
       {(localError ??
         submitError ??
         pendingApproval.proposal.validation_error) && (
-        <div className="rounded-xl border border-rose-500/35 bg-[var(--danger-soft)] px-3 py-2 text-xs text-rose-800 dark:text-rose-200">
+        <div className="rounded-2xl border border-[var(--danger-vivid)]/25 bg-[var(--danger-soft)] px-3.5 py-2.5 text-xs text-[var(--danger)]">
           {localError ?? submitError ?? pendingApproval.proposal.validation_error}
         </div>
       )}
@@ -662,7 +670,7 @@ export function ApprovalTab({
         type="button"
         disabled={submitting || selectedCount === 0}
         onClick={() => void handleSubmit()}
-        className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+        className="inline-flex h-10.5 w-full items-center justify-center gap-1.5 rounded-2xl bg-[#248A3D] px-4 text-xs font-semibold text-white shadow-[0_2px_8px_rgba(36,138,61,0.28)] transition hover:bg-[#1E7A34] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50 dark:bg-[#30D158] dark:text-[#071C0D] dark:hover:bg-[#39DF62]"
       >
         {submitting ? (
           <>

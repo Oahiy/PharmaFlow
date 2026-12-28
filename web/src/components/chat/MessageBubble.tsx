@@ -1,16 +1,21 @@
 import {
   AlertTriangle,
-  Bot,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
   Code2,
   Database,
   FileSearch,
-  User,
+  Sparkles,
   Wrench,
 } from "lucide-react";
-import { Children, cloneElement, isValidElement, useState, type ReactNode } from "react";
+import {
+  Children,
+  cloneElement,
+  isValidElement,
+  useState,
+  type ReactNode,
+} from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
@@ -65,8 +70,8 @@ function decorateCitations(
                 key={`${seg.citation.canonicalId}-${i}`}
                 type="button"
                 onClick={() => onSelectCitation(seg.citation.canonicalId)}
-                title={`在右侧工作台查看出处 ${seg.citation.canonicalId}`}
-                className="mx-0.5 inline-flex items-center gap-0.5 rounded-md border border-indigo-500/30 bg-[var(--accent-soft)] px-1.5 py-0.25 font-mono text-[11px] font-medium text-[var(--accent)] transition hover:bg-indigo-600 hover:text-white"
+                title={`在右侧检查器查看原文溯源 ${seg.citation.canonicalId}`}
+                className="mx-0.5 inline-flex items-center gap-0.5 rounded-full border border-[var(--accent)]/22 bg-[var(--accent-soft)] px-2 py-0.25 align-baseline font-mono text-[11px] font-medium text-[var(--accent)] transition hover:bg-[var(--accent)] hover:text-white active:scale-95"
               >
                 <FileSearch className="h-2.5 w-2.5" />
                 {seg.citation.raw}
@@ -124,13 +129,10 @@ export function UserMessageBubble({ content }: { content: string }) {
   const { prompt, datasetId } = extractAttachedDataset(content);
   return (
     <div className="flex justify-end">
-      <div className="max-w-[85%] rounded-2xl rounded-tr-sm bg-indigo-600 px-4 py-2.5 text-sm leading-relaxed text-white shadow-xs">
-        <div className="flex items-start gap-2">
-          <div className="whitespace-pre-wrap break-words">{prompt}</div>
-          <User className="mt-0.5 h-4 w-4 shrink-0 opacity-75" />
-        </div>
+      <div className="max-w-[84%] rounded-[20px] rounded-br-[6px] bg-[#0071E3] px-4 py-2.5 text-[14px] leading-relaxed text-white shadow-[0_2px_10px_-2px_rgba(0,113,227,0.28)] dark:bg-[#0A84FF]">
+        <div className="whitespace-pre-wrap break-words">{prompt}</div>
         {datasetId !== null && (
-          <div className="mt-2 inline-flex items-center gap-1 rounded-md bg-white/15 px-2 py-0.5 font-mono text-[11px]">
+          <div className="mt-2 inline-flex items-center gap-1 rounded-full bg-white/18 px-2.5 py-0.5 font-mono text-[11px] font-medium">
             <Database className="h-3 w-3" />
             <span>{datasetId}</span>
           </div>
@@ -150,14 +152,14 @@ export function AssistantMessageBubble({
   onSelectCitation: (citationId: string) => void;
 }) {
   return (
-    <div className="flex items-start gap-2.5">
-      <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] text-[var(--accent)] shadow-2xs">
-        <Bot className="h-4 w-4" />
+    <div className="flex items-start gap-3">
+      <div className="mt-0.5 flex h-7.5 w-7.5 shrink-0 items-center justify-center rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-surface)] text-[var(--accent)] shadow-2xs">
+        <Sparkles className="h-3.5 w-3.5" />
       </div>
-      <div className="min-w-0 flex-1 rounded-2xl rounded-tl-sm border border-[var(--border-default)] bg-[var(--bg-surface)] px-4 py-3 shadow-2xs">
+      <div className="apple-card min-w-0 flex-1 rounded-[20px] rounded-tl-[6px] px-4.5 py-3.5">
         <MarkdownReply text={text} onSelectCitation={onSelectCitation} />
         {streaming && (
-          <span className="ml-1 inline-block h-3.5 w-1.5 animate-pulse rounded-xs bg-[var(--accent)] align-middle" />
+          <span className="ml-1 inline-block h-3.5 w-1.5 animate-pulse rounded-full bg-[var(--accent)] align-middle" />
         )}
       </div>
     </div>
@@ -183,18 +185,18 @@ export function HistoryToolGroup({
   const hasErrors = exchange.results.some((item) => item.status === "error");
 
   return (
-    <div className="space-y-2 pl-9">
-      <div className="rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)]">
+    <div className="space-y-2.5 pl-10.5">
+      <div className="apple-card overflow-hidden rounded-2xl">
         <button
           type="button"
           onClick={() => setOpen((v) => !v)}
-          className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs hover:bg-[var(--bg-subtle)]/70"
+          className="flex w-full items-center justify-between gap-2 px-3.5 py-2 text-left text-xs transition hover:bg-[var(--bg-subtle)]/70"
         >
           <div className="flex min-w-0 items-center gap-2">
             {hasErrors ? (
-              <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[var(--warn-vivid)]" />
             ) : (
-              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[var(--chem-vivid)]" />
             )}
             <Wrench className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
             <span className="truncate font-medium text-[var(--text-secondary)]">
@@ -218,7 +220,7 @@ export function HistoryToolGroup({
         </button>
 
         {open && (
-          <div className="space-y-2 border-t border-[var(--border-default)] bg-[var(--bg-canvas)]/60 p-2.5 text-xs">
+          <div className="space-y-2 border-t border-[var(--border-default)] bg-[var(--bg-canvas)]/65 p-3 text-xs">
             {exchange.calls.map((call, idx) => {
               const req =
                 call.name === "run_python" &&
@@ -229,22 +231,22 @@ export function HistoryToolGroup({
               return (
                 <div
                   key={call.id ?? `${call.name}-${idx}`}
-                  className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] p-2"
+                  className="rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-2.5"
                 >
-                  <div className="mb-1 flex items-center gap-1.5 font-mono text-[11px] font-semibold text-[var(--text-primary)]">
+                  <div className="mb-1.5 flex items-center gap-1.5 font-mono text-[11px] font-semibold text-[var(--text-primary)]">
                     {req ? (
-                      <Code2 className="h-3.5 w-3.5 text-indigo-500" />
+                      <Code2 className="h-3.5 w-3.5 text-[var(--accent)]" />
                     ) : (
                       <Wrench className="h-3 w-3 text-[var(--text-muted)]" />
                     )}
                     <span>{call.name}</span>
                   </div>
                   {req && typeof req.code === "string" ? (
-                    <pre className="max-h-48 overflow-auto rounded bg-[var(--bg-subtle)] p-2 font-mono text-[11px]">
+                    <pre className="max-h-48 overflow-auto rounded-lg bg-[var(--bg-subtle)] p-2.5 font-mono text-[11px] leading-relaxed">
                       {req.code}
                     </pre>
                   ) : (
-                    <pre className="max-h-32 overflow-auto rounded bg-[var(--bg-subtle)] p-2 font-mono text-[11px] text-[var(--text-secondary)]">
+                    <pre className="max-h-32 overflow-auto rounded-lg bg-[var(--bg-subtle)] p-2.5 font-mono text-[11px] text-[var(--text-secondary)]">
                       {JSON.stringify(call.args, null, 2)}
                     </pre>
                   )}
@@ -258,28 +260,28 @@ export function HistoryToolGroup({
                 <div
                   key={result.tool_call_id}
                   className={cn(
-                    "rounded-lg border p-2",
+                    "rounded-xl border p-2.5",
                     result.status === "error"
-                      ? "border-rose-500/30 bg-[var(--danger-soft)]"
+                      ? "border-[var(--danger-vivid)]/25 bg-[var(--danger-soft)]"
                       : "border-[var(--border-default)] bg-[var(--bg-surface)]",
                   )}
                 >
-                  <div className="mb-1 flex items-center justify-between font-mono text-[11px]">
+                  <div className="mb-1.5 flex items-center justify-between font-mono text-[11px]">
                     <span className="font-medium text-[var(--text-primary)]">
                       {result.name ?? "tool"}
                     </span>
                     <span
                       className={cn(
-                        "rounded px-1.5 py-0.25 text-[10px]",
+                        "rounded-full px-2 py-0.25 text-[10px] font-medium",
                         result.status === "error"
-                          ? "bg-rose-500/15 text-rose-700 dark:text-rose-300"
-                          : "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300",
+                          ? "bg-[var(--danger-soft)] text-[var(--danger)]"
+                          : "bg-[var(--chem-soft)] text-[var(--chem)]",
                       )}
                     >
                       {result.status}
                     </span>
                   </div>
-                  <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded bg-[var(--bg-subtle)] p-2 font-mono text-[11px] text-[var(--text-secondary)]">
+                  <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-[var(--bg-subtle)] p-2.5 font-mono text-[11px] text-[var(--text-secondary)]">
                     {text.length > 600 ? `${text.slice(0, 600)}…` : text}
                   </pre>
                 </div>
@@ -294,14 +296,14 @@ export function HistoryToolGroup({
           {charts.map((file) => (
             <figure
               key={file.artifact_id}
-              className="overflow-hidden rounded-xl border border-[var(--border-default)] bg-white p-2 shadow-2xs"
+              className="overflow-hidden rounded-2xl border border-[var(--border-default)] bg-white p-2.5 shadow-[var(--shadow-card)]"
             >
               <img
                 src={api.artifactUrl(threadId, file.artifact_id)}
                 alt={file.filename}
                 className="max-h-64 w-full object-contain"
               />
-              <figcaption className="mt-1.5 truncate px-1 text-[11px] font-medium text-slate-600">
+              <figcaption className="mt-1.5 truncate px-1 font-mono text-[11px] font-medium text-[#515154]">
                 {file.filename}
               </figcaption>
             </figure>

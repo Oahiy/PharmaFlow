@@ -63,43 +63,42 @@ function SandboxRunCard({
   return (
     <div
       className={cn(
-        "rounded-xl border bg-[var(--bg-surface)] text-xs",
-        run.status === "error"
-          ? "border-rose-500/35"
-          : healedFromFailure
-            ? "border-emerald-500/40"
-            : "border-[var(--border-default)]",
+        "apple-card overflow-hidden rounded-2xl text-xs",
+        run.status === "error" && "ring-1 ring-[var(--danger-vivid)]/35",
+        healedFromFailure &&
+          run.status === "success" &&
+          "ring-1 ring-[var(--chem-vivid)]/45",
       )}
     >
       <button
         type="button"
         onClick={() => setExpanded((v) => !v)}
-        className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left hover:bg-[var(--bg-subtle)]/60"
+        className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left transition hover:bg-[var(--bg-subtle)]/55"
       >
         <div className="flex min-w-0 items-center gap-1.5">
           {run.status === "running" ? (
             <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--accent)]" />
           ) : run.status === "success" ? (
-            <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+            <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[var(--chem-vivid)]" />
           ) : (
-            <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-rose-600" />
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[var(--danger-vivid)]" />
           )}
           <span className="font-semibold text-[var(--text-primary)]">
             沙盒执行 #{run.attempt}
           </span>
           {run.errorKind && (
-            <span className="rounded-full bg-rose-500/15 px-1.5 py-0.25 text-[10px] font-medium text-rose-700 dark:text-rose-300">
+            <span className="rounded-full bg-[var(--danger-soft)] px-2 py-0.25 text-[10px] font-medium text-[var(--danger)]">
               {ERROR_KIND_LABELS[run.errorKind] ?? run.errorKind}
             </span>
           )}
           {healedFromFailure && run.status === "success" && (
-            <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-500/15 px-1.5 py-0.25 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
+            <span className="inline-flex items-center gap-0.5 rounded-full bg-[var(--chem-soft)] px-2 py-0.25 text-[10px] font-medium text-[var(--chem)]">
               <Sparkles className="h-2.5 w-2.5" />
               自动修正成功
             </span>
           )}
           {run.files.length > 0 && (
-            <span className="rounded-full bg-indigo-500/12 px-1.5 py-0.25 text-[10px] font-medium text-indigo-700 dark:text-indigo-300">
+            <span className="rounded-full bg-[var(--accent-soft)] px-2 py-0.25 text-[10px] font-medium text-[var(--accent)]">
               {run.files.length} 图表
             </span>
           )}
@@ -121,7 +120,7 @@ function SandboxRunCard({
                   key={id}
                   type="button"
                   onClick={() => onPreviewDataset(id)}
-                  className="inline-flex items-center gap-1 rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--accent)] hover:border-[var(--accent)]"
+                  className="inline-flex items-center gap-1 rounded-full bg-[var(--bg-surface)] px-2 py-0.5 font-mono text-[10px] font-medium text-[var(--accent)] shadow-2xs transition hover:bg-[var(--accent-soft)]"
                 >
                   <Database className="h-2.5 w-2.5" />
                   {id}
@@ -131,20 +130,20 @@ function SandboxRunCard({
           )}
 
           {run.code !== null && (
-            <div className="overflow-hidden rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)]">
-              <div className="flex items-center justify-between border-b border-[var(--border-default)] bg-[var(--bg-subtle)] px-2.5 py-1 text-[10px] text-[var(--text-secondary)]">
-                <span className="inline-flex items-center gap-1 font-mono font-medium">
-                  <Code2 className="h-3 w-3 text-indigo-500" />
+            <div className="overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)]">
+              <div className="flex items-center justify-between border-b border-[var(--border-default)] bg-[var(--bg-subtle)] px-3 py-1.5 text-[10px] text-[var(--text-secondary)]">
+                <span className="inline-flex items-center gap-1.5 font-mono font-medium">
+                  <Code2 className="h-3 w-3 text-[var(--accent)]" />
                   main.py
                 </span>
                 <button
                   type="button"
                   onClick={() => void handleCopy()}
-                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-[var(--bg-surface)]"
+                  className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 transition hover:bg-[var(--bg-surface)]"
                 >
                   {copied ? (
                     <>
-                      <Check className="h-3 w-3 text-emerald-600" />
+                      <Check className="h-3 w-3 text-[var(--chem-vivid)]" />
                       已复制
                     </>
                   ) : (
@@ -155,14 +154,14 @@ function SandboxRunCard({
                   )}
                 </button>
               </div>
-              <pre className="max-h-56 overflow-auto p-2.5 font-mono text-[11px] leading-relaxed text-[var(--text-primary)]">
+              <pre className="max-h-56 overflow-auto p-3 font-mono text-[11px] leading-relaxed text-[var(--text-primary)]">
                 {run.code}
               </pre>
             </div>
           )}
 
           {run.errorMessage && (
-            <div className="rounded-lg border border-rose-500/35 bg-[var(--danger-soft)] px-2.5 py-2 text-[11px] text-rose-800 dark:text-rose-200">
+            <div className="rounded-xl border border-[var(--danger-vivid)]/25 bg-[var(--danger-soft)] px-3 py-2 text-[11px] text-[var(--danger)]">
               {run.errorMessage}
             </div>
           )}
@@ -173,7 +172,7 @@ function SandboxRunCard({
                 <Terminal className="h-3 w-3" />
                 stdout
               </div>
-              <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] p-2 font-mono text-[11px] text-[var(--text-primary)]">
+              <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-2.5 font-mono text-[11px] text-[var(--text-primary)]">
                 {run.stdout}
               </pre>
             </div>
@@ -181,11 +180,11 @@ function SandboxRunCard({
 
           {run.stderr && (
             <div>
-              <div className="mb-1 flex items-center gap-1 text-[10px] font-medium text-rose-600 dark:text-rose-400">
+              <div className="mb-1 flex items-center gap-1 text-[10px] font-medium text-[var(--danger)]">
                 <Terminal className="h-3 w-3" />
                 stderr / traceback
               </div>
-              <pre className="max-h-44 overflow-auto whitespace-pre-wrap rounded-lg border border-rose-500/30 bg-[var(--danger-soft)] p-2 font-mono text-[11px] text-rose-800 dark:text-rose-200">
+              <pre className="max-h-44 overflow-auto whitespace-pre-wrap rounded-xl border border-[var(--danger-vivid)]/25 bg-[var(--danger-soft)] p-2.5 font-mono text-[11px] text-[var(--danger)]">
                 {run.stderr}
               </pre>
             </div>
@@ -219,13 +218,15 @@ export function SandboxView({
 
   if (runs.length === 0 && artifacts.length === 0) {
     return (
-      <div className="py-12 text-center">
-        <Code2 className="mx-auto mb-2.5 h-8 w-8 text-[var(--text-muted)]" />
-        <p className="text-xs font-medium text-[var(--text-primary)]">
-          Docker 隔离沙盒与图表工作台
+      <div className="px-3 py-14 text-center">
+        <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--accent-soft)] text-[var(--accent)]">
+          <Code2 className="h-5 w-5" />
+        </div>
+        <p className="text-[13px] font-semibold text-[var(--text-primary)]">
+          Docker 隔离沙盒与科研图表
         </p>
-        <p className="mt-1 text-[11px] text-[var(--text-muted)]">
-          使用 <code>run_python</code> 执行自定义排序、统计分析或 Matplotlib 绘图后，脚本自愈轨迹与高清图表将显示于此。
+        <p className="mt-1.5 text-[11.5px] leading-relaxed text-[var(--text-muted)]">
+          调用 <code>run_python</code> 执行自定义排序、统计分析或 Matplotlib 绘图后，脚本自愈轨迹与高清图表将呈现于此。
         </p>
       </div>
     );
@@ -235,43 +236,43 @@ export function SandboxView({
     <div className="space-y-4">
       {threadId !== null && artifacts.length > 0 && (
         <div className="space-y-2">
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
-            <ImageIcon className="h-3.5 w-3.5 text-indigo-500" />
+          <div className="flex items-center gap-1.5 px-0.5 text-xs font-semibold text-[var(--text-primary)]">
+            <ImageIcon className="h-3.5 w-3.5 text-[var(--accent)]" />
             <span>沙盒生成图表 ({artifacts.length})</span>
           </div>
           <div className="grid grid-cols-1 gap-2.5">
             {artifacts.map((file) => (
               <figure
                 key={file.artifact_id}
-                className="group overflow-hidden rounded-xl border border-[var(--border-default)] bg-white p-2 shadow-2xs"
+                className="group overflow-hidden rounded-2xl border border-[var(--border-default)] bg-white p-2.5 shadow-[var(--shadow-card)]"
               >
                 <div
                   onClick={() => setLightbox(file)}
-                  className="relative cursor-zoom-in overflow-hidden rounded-lg"
+                  className="relative cursor-zoom-in overflow-hidden rounded-xl"
                 >
                   <img
                     src={api.artifactUrl(threadId, file.artifact_id)}
                     alt={file.filename}
                     className="max-h-64 w-full object-contain"
                   />
-                  <span className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-md bg-slate-900/70 px-2 py-1 text-[10px] font-medium text-white opacity-0 transition group-hover:opacity-100">
+                  <span className="absolute right-2.5 top-2.5 inline-flex items-center gap-1 rounded-full bg-black/65 px-2.5 py-1 text-[10px] font-medium text-white opacity-0 backdrop-blur-xs transition group-hover:opacity-100">
                     <Maximize2 className="h-3 w-3" />
                     放大查看
                   </span>
                 </div>
-                <figcaption className="mt-1.5 flex items-center justify-between gap-2 px-1 text-[11px] text-slate-600">
+                <figcaption className="mt-2 flex items-center justify-between gap-2 px-1 text-[11px] text-[#515154]">
                   <div className="min-w-0 truncate">
-                    <span className="font-mono font-medium">
+                    <span className="font-mono font-medium text-[#1D1D1F]">
                       {file.filename}
                     </span>
-                    <span className="ml-1.5 text-[10px] text-slate-400">
+                    <span className="tabular-nums ml-1.5 text-[10px] text-[#86868B]">
                       {formatBytes(file.size_bytes)}
                     </span>
                   </div>
                   <a
                     href={api.artifactUrl(threadId, file.artifact_id)}
                     download={file.filename}
-                    className="inline-flex shrink-0 items-center gap-1 rounded-md border border-slate-200 px-2 py-0.5 text-[11px] font-medium text-indigo-600 hover:bg-indigo-50"
+                    className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#0071E3]/10 px-2.5 py-0.5 text-[11px] font-medium text-[#0071E3] transition hover:bg-[#0071E3] hover:text-white"
                   >
                     <Download className="h-3 w-3" />
                     PNG
@@ -285,7 +286,7 @@ export function SandboxView({
 
       {runs.length > 0 && (
         <div className="space-y-2">
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
+          <div className="flex items-center gap-1.5 px-0.5 text-xs font-semibold text-[var(--text-primary)]">
             <Terminal className="h-3.5 w-3.5 text-[var(--accent)]" />
             <span>脚本执行与自愈记录 ({runs.length} 次)</span>
           </div>
@@ -303,13 +304,13 @@ export function SandboxView({
       {lightbox !== null && threadId !== null && (
         <div
           onClick={() => setLightbox(null)}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-6 backdrop-blur-xs"
+          className="apple-backdrop-animate fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-6 backdrop-blur-md"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="flex max-h-[90vh] max-w-[90vw] flex-col overflow-hidden rounded-2xl border border-slate-700 bg-white shadow-2xl"
+            className="apple-sheet-animate flex max-h-[90vh] max-w-[90vw] flex-col overflow-hidden rounded-3xl border border-white/15 bg-white shadow-2xl"
           >
-            <div className="flex items-center justify-between border-b border-slate-200 px-4 py-2.5 text-slate-800">
+            <div className="flex items-center justify-between border-b border-black/[0.07] bg-[#F5F5F7]/90 px-5 py-3 text-[#1D1D1F]">
               <span className="font-mono text-xs font-semibold">
                 {lightbox.filename}
               </span>
@@ -317,7 +318,7 @@ export function SandboxView({
                 <a
                   href={api.artifactUrl(threadId, lightbox.artifact_id)}
                   download={lightbox.filename}
-                  className="inline-flex items-center gap-1 rounded-md bg-indigo-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-indigo-700"
+                  className="inline-flex items-center gap-1 rounded-full bg-[#0071E3] px-3 py-1 text-xs font-medium text-white transition hover:bg-[#0077ED]"
                 >
                   <Download className="h-3.5 w-3.5" />
                   下载原图
@@ -325,17 +326,17 @@ export function SandboxView({
                 <button
                   type="button"
                   onClick={() => setLightbox(null)}
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-black/[0.06] text-[#515154] transition hover:text-[#1D1D1F]"
                 >
-                  <X className="h-4 w-4" />
+                  <X className="h-3.5 w-3.5" />
                 </button>
               </div>
             </div>
-            <div className="overflow-auto bg-white p-4">
+            <div className="overflow-auto bg-white p-5">
               <img
                 src={api.artifactUrl(threadId, lightbox.artifact_id)}
                 alt={lightbox.filename}
-                className="max-h-[78vh] max-w-full object-contain"
+                className="max-h-[76vh] max-w-full object-contain"
               />
             </div>
           </div>

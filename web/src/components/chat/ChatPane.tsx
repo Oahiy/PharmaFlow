@@ -1,12 +1,15 @@
 import {
   AlertTriangle,
+  ArrowDown,
+  ArrowUpRight,
   BookOpen,
   Code2,
+  Database,
   FlaskConical,
   GitBranch,
   Sparkles,
 } from "lucide-react";
-import { useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   filterHistoryDuringLiveRun,
@@ -50,8 +53,9 @@ interface ChatPaneProps {
 const EXAMPLE_PROMPTS = [
   {
     title: "临床安全性跨源核查",
-    subtitle: "对比 CodeBreaK 200 与 KRYSTAL-12 ≥3 级 TRAE 口径",
+    subtitle: "对比 CodeBreaK 200 与 KRYSTAL-12 ≥3 级 TRAE 口径与登记表差异",
     icon: BookOpen,
+    accentClass: "bg-[var(--accent-soft)] text-[var(--accent)]",
     datasetId: null,
     prompt:
       "核查 sotorasib 和 adagrasib 在 NSCLC 三期试验中 ≥3 级治疗相关不良事件的汇总。请在本地证据库查询 CodeBreaK 200 和 KRYSTAL-12 论文，并核对 KRYSTAL-12 登记表 NCT04685135 的严重事件汇总。分开列出两项试验的分子、分母、比例和出处，说明跨试验比较的局限。",
@@ -60,6 +64,7 @@ const EXAMPLE_PROMPTS = [
     title: "类药性筛选与沙盒出图",
     subtitle: "对内置 50 个 KRAS 候选分子执行 Lipinski/PAINS 并绘制散点图",
     icon: Code2,
+    accentClass: "bg-[var(--chem-soft)] text-[var(--chem)]",
     datasetId: "candidates",
     prompt:
       "用默认 Lipinski 和 PAINS 条件筛选本轮数据集，列出通过数。然后用 export_properties 导出性质，把派生数据集 ID 传给 run_python，按 QED 降序取前 10，画 MW–LogP 散点图，保存到 /work/output/mw-logp.png。",
@@ -68,14 +73,16 @@ const EXAMPLE_PROMPTS = [
     title: "人机协同分子降 LogP 改造",
     subtitle: "RDKit 规则枚举类似物 → HITL 暂停等待人工编辑与审批",
     icon: FlaskConical,
+    accentClass: "bg-[var(--warn-soft)] text-[var(--warn)]",
     datasetId: null,
     prompt:
       "为示例高 LogP 母核 CC(C)(C)c1ccc(-c2ccc(CC)cc2)cc1 枚举最多 5 个 LogP 更低的类似物并排序。等我确认实际 SMILES 后再计算性质和类药性，给出前后对比。",
   },
   {
     title: "文献与分子双分支并行",
-    subtitle: "同时派发 LitResearcher 与 MolAnalyst 并行核查与计算",
+    subtitle: "同时派发 LitResearcher 与 MolAnalyst 并行核查证据与计算描述符",
     icon: GitBranch,
+    accentClass: "bg-[var(--accent-soft)] text-[var(--accent)]",
     datasetId: null,
     prompt:
       "请用 search_evidence 查 sotorasib 的肝毒性证据，给出英文片段、片段 ID 和原文链接。同时计算 CCO 和 CC(=O)O 的分子量与 TPSA，按输入顺序单列结果。",
@@ -177,6 +184,9 @@ export function ChatPane({
   onOpenApproval,
 }: ChatPaneProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const pinnedToBottomRef = useRef(true);
+  const [showScrollPill, setShowScrollPill] = useState(false);
+
   const hasPendingApproval = Boolean(
     threadState?.pending_approval || liveRun?.pendingApproval,
   );
@@ -199,41 +209,92 @@ export function ChatPane({
     [pendingNodes.length, threadState?.incomplete_turn, visibleMessages],
   );
 
+  const scrollToBottom = useCallback((smooth = false) => {
+    const el = scrollRef.current;
+    if (!el) {
+      return;
+    }
+    pinnedToBottomRef.current = true;
+    setShowScrollPill(false);
+    el.scrollTo({
+      top: el.scrollHeight,
+      behavior: smooth ? "smooth" : "auto",
+    });
+  }, []);
+
+  const handleScroll = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) {
+      return;
+    }
+    const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const nearBottom = distance < 72;
+    pinnedToBottomRef.current = nearBottom;
+    setShowScrollPill(!nearBottom);
+  }, []);
+
+  // Always start pinned to bottom when switching sessions or initiating a new message.
   useEffect(() => {
+    pinnedToBottomRef.current = true;
+    setShowScrollPill(false);
     const el = scrollRef.current;
     if (el) {
       el.scrollTop = el.scrollHeight;
     }
-  }, [items.length, liveRun?.streamedText, liveRun?.activeNode, liveRun?.phase]);
+  }, [threadId, liveRun?.userMessage]);
+
+  // Follow streaming output only when user hasn't scrolled up to read history.
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) {
+      return;
+    }
+    if (pinnedToBottomRef.current) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [
+    items.length,
+    liveRun?.streamedText,
+    liveRun?.activeNode,
+    liveRun?.phase,
+    liveRun?.branchOrder.length,
+  ]);
 
   const showWelcome =
-    items.length === 0 && liveRun === null && !threadLoading && threadError === null;
+    items.length === 0 &&
+    liveRun === null &&
+    !threadLoading &&
+    threadError === null;
 
   return (
-    <section className="flex h-full flex-col bg-[var(--bg-canvas)]">
-      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-4 py-5">
+    <section className="relative flex h-full flex-col bg-[var(--bg-grouped)]">
+      <div
+        ref={scrollRef}
+        onScroll={handleScroll}
+        className="min-h-0 flex-1 overflow-y-auto px-5 pb-4 pt-6"
+      >
         <div className="mx-auto max-w-3xl space-y-4">
           {threadError !== null && (
-            <div className="rounded-xl border border-rose-500/35 bg-[var(--danger-soft)] px-4 py-3 text-xs text-rose-800 dark:text-rose-200">
+            <div className="rounded-2xl border border-[var(--danger-vivid)]/25 bg-[var(--danger-soft)] px-4 py-3 text-xs text-[var(--danger)]">
               读取会话失败：{threadError}
             </div>
           )}
 
           {showWelcome && (
-            <div className="py-6">
-              <div className="mb-6 text-center">
-                <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-2xl bg-indigo-600 text-white shadow-sm">
-                  <Sparkles className="h-5 w-5" />
+            <div className="py-8">
+              <div className="mb-8 text-center">
+                <div className="mx-auto mb-4 flex h-13 w-13 items-center justify-center rounded-[16px] bg-gradient-to-b from-[#198BFF] to-[#0071E3] text-white shadow-[0_8px_22px_-4px_rgba(0,113,227,0.42),inset_0_1px_0_rgba(255,255,255,0.3)]">
+                  <Sparkles className="h-6 w-6 stroke-[2]" />
                 </div>
-                <h1 className="text-lg font-semibold tracking-tight text-[var(--text-primary)]">
-                  PharmaFlow 药物早期研发多智能体工作台
+                <h1 className="text-[22px] font-semibold tracking-[-0.024em] text-[var(--text-primary)]">
+                  PharmaFlow 早期研发智能工作台
                 </h1>
-                <p className="mx-auto mt-1.5 max-w-lg text-xs leading-relaxed text-[var(--text-secondary)]">
-                  围绕 KRAS G12C 靶点，串联多源临床安全性口径核查、RDKit 类药性筛选与隔离沙盒绘图、以及人工审批下的分子降 LogP 改造闭环。
+                <p className="mx-auto mt-2 max-w-lg text-[13px] leading-relaxed text-[var(--text-secondary)]">
+                  面向 KRAS G12C 靶点研发，将多源临床安全性口径核查、RDKit 类药性筛选与隔离沙盒绘图、以及人工审批下的分子改造整合于同一科研画布。
                 </p>
               </div>
 
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 {EXAMPLE_PROMPTS.map((example) => {
                   const Icon = example.icon;
                   return (
@@ -244,19 +305,35 @@ export function ChatPane({
                         onDraftChange(example.prompt);
                         onSelectDataset(example.datasetId);
                       }}
-                      className="group rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-3.5 text-left transition hover:border-[var(--accent)] hover:shadow-xs"
+                      className="apple-card-interactive group flex flex-col justify-between rounded-2xl p-4 text-left"
                     >
-                      <div className="flex items-center gap-2">
-                        <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--accent-soft)] text-[var(--accent)]">
-                          <Icon className="h-4 w-4" />
+                      <div>
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2.5">
+                            <div
+                              className={`flex h-8 w-8 items-center justify-center rounded-[10px] ${example.accentClass}`}
+                            >
+                              <Icon className="h-4 w-4" />
+                            </div>
+                            <span className="text-[13px] font-semibold tracking-[-0.01em] text-[var(--text-primary)] transition-colors group-hover:text-[var(--accent)]">
+                              {example.title}
+                            </span>
+                          </div>
+                          <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)] opacity-0 transition group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:opacity-100" />
                         </div>
-                        <span className="text-xs font-semibold text-[var(--text-primary)] group-hover:text-[var(--accent)]">
-                          {example.title}
-                        </span>
+                        <p className="mt-2.5 text-[11.5px] leading-relaxed text-[var(--text-secondary)]">
+                          {example.subtitle}
+                        </p>
                       </div>
-                      <p className="mt-2 text-[11px] leading-relaxed text-[var(--text-secondary)]">
-                        {example.subtitle}
-                      </p>
+
+                      {example.datasetId !== null && (
+                        <div className="mt-3">
+                          <span className="inline-flex items-center gap-1 rounded-full bg-[var(--chem-soft)] px-2 py-0.5 font-mono text-[10px] font-medium text-[var(--chem)]">
+                            <Database className="h-2.5 w-2.5" />
+                            自动挂载 {example.datasetId}
+                          </span>
+                        </div>
+                      )}
                     </button>
                   );
                 })}
@@ -290,17 +367,17 @@ export function ChatPane({
             })}
 
           {hasPendingApproval && liveRun === null && (
-            <div className="flex items-center justify-between gap-3 rounded-2xl border border-amber-500/35 bg-[var(--warn-soft)] px-4 py-3 text-xs text-amber-900 dark:text-amber-200">
-              <div className="flex items-center gap-2">
-                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+            <div className="apple-card flex items-center justify-between gap-3 rounded-2xl border-[var(--warn-vivid)]/35 bg-[var(--warn-soft)] px-4 py-3 text-xs text-[var(--text-primary)]">
+              <div className="flex items-center gap-2.5">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-[var(--warn)]" />
                 <span>
-                  当前会话有待处理的<strong>分子改造审批</strong>，请在右侧工作台勾选或编辑 SMILES 后恢复执行。
+                  当前会话有待处理的<strong>分子改造审批</strong>，请在右侧检查器勾选或编辑 SMILES 后恢复执行。
                 </span>
               </div>
               <button
                 type="button"
                 onClick={onOpenApproval}
-                className="shrink-0 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-amber-700"
+                className="shrink-0 rounded-full bg-[var(--warn-vivid)] px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:opacity-95 active:scale-95"
               >
                 打开审批台
               </button>
@@ -310,13 +387,13 @@ export function ChatPane({
           {!hasPendingApproval &&
             pendingNodes.length > 0 &&
             liveRun === null && (
-              <div className="rounded-xl border border-indigo-500/25 bg-[var(--accent-soft)] px-3.5 py-2.5 text-xs text-indigo-800 dark:text-indigo-200">
-                上一轮尚未结束（待执行节点：{pendingNodes.join("、")}），发送新消息时系统将自动先恢复上一轮检查点。
+              <div className="rounded-2xl border border-[var(--accent)]/20 bg-[var(--accent-soft)] px-4 py-2.5 text-xs text-[var(--accent)]">
+                上一轮尚未结束（待执行节点：{pendingNodes.join("、")}），发送新消息时系统将自动恢复上一轮检查点。
               </div>
             )}
 
           {liveRun !== null && threadId !== null && (
-            <div className="space-y-3">
+            <div className="space-y-3.5">
               {liveRun.userMessage !== null && (
                 <UserMessageBubble
                   content={
@@ -345,6 +422,23 @@ export function ChatPane({
         </div>
       </div>
 
+      {/* Floating Scroll-to-Bottom Pill when user scrolls up */}
+      {showScrollPill && (
+        <div className="pointer-events-none absolute inset-x-0 bottom-28 z-20 flex justify-center">
+          <button
+            type="button"
+            onClick={() => scrollToBottom(true)}
+            className="apple-glass apple-pill-animate pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-[var(--border-strong)] px-3.5 py-1.5 text-xs font-medium text-[var(--text-primary)] shadow-[var(--shadow-card-hover)] transition hover:text-[var(--accent)] active:scale-95"
+          >
+            {isRunning && (
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--accent)]" />
+            )}
+            <span>{isRunning ? "实时输出中 · 回到底部" : "回到底部"}</span>
+            <ArrowDown className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
       <Composer
         value={draft}
         onChange={onDraftChange}
@@ -356,7 +450,7 @@ export function ChatPane({
         disabled={threadId === null || hasPendingApproval}
         disabledHint={
           hasPendingApproval
-            ? "请先在右侧工作台完成待处理的分子改造审批..."
+            ? "请先在右侧检查器完成待处理的分子改造审批..."
             : null
         }
         onSubmit={onSend}

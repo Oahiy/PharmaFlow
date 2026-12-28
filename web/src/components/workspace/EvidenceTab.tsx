@@ -41,13 +41,13 @@ interface EvidenceTabProps {
 function HighlightedQuote({ record }: { record: AEEvidenceItem }) {
   const parts = highlightQuoteNumbers(record.quote, record);
   return (
-    <blockquote className="rounded-lg border-l-2 border-indigo-500 bg-[var(--bg-surface)] px-2.5 py-2 text-[11px] leading-relaxed text-[var(--text-secondary)]">
+    <blockquote className="rounded-xl border-l-2 border-[var(--accent)] bg-[var(--bg-subtle)] px-3 py-2 text-[11px] leading-relaxed text-[var(--text-secondary)]">
       “
       {parts.map((part, idx) =>
         part.highlighted ? (
           <mark
             key={idx}
-            className="rounded bg-amber-300/60 px-0.5 font-semibold text-slate-950 dark:bg-amber-400/30 dark:text-amber-200"
+            className="rounded-xs bg-[#FFD60A]/45 px-0.5 font-semibold text-[var(--text-primary)] dark:bg-[#FFD60A]/28 dark:text-[#FFE566]"
           >
             {part.text}
           </mark>
@@ -139,10 +139,10 @@ export function EvidenceTab({
   );
 
   return (
-    <div className="space-y-3 p-3.5">
+    <div className="space-y-3 px-3.5 pb-4 pt-1.5">
       {/* Citation provenance drawer triggered from chat pills */}
       {provenance !== null && (
-        <div className="rounded-xl border border-indigo-500/40 bg-[var(--accent-soft)] p-3 text-xs shadow-2xs">
+        <div className="apple-card apple-pill-animate rounded-2xl p-3.5 text-xs ring-1 ring-[var(--accent)]/30">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 font-mono font-semibold text-[var(--accent)]">
               <FileSearch className="h-3.5 w-3.5 shrink-0" />
@@ -151,21 +151,21 @@ export function EvidenceTab({
             <button
               type="button"
               onClick={onClearCitation}
-              className="inline-flex h-6 w-6 items-center justify-center rounded text-[var(--text-secondary)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]"
+              className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-[var(--bg-subtle)] text-[var(--text-secondary)] transition hover:text-[var(--text-primary)]"
             >
               <X className="h-3.5 w-3.5" />
             </button>
           </div>
 
           {provenance.aeRecords.length > 0 && (
-            <div className="mt-2 space-y-2">
+            <div className="mt-2.5 space-y-2">
               {provenance.aeRecords.map((rec) => (
                 <div key={rec.evidence_id} className="space-y-1">
                   <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] font-medium text-[var(--text-primary)]">
                     <span>
                       {rec.drug} · {rec.term ?? "汇总事件"} · {rec.arm}
                     </span>
-                    <span className="font-mono text-[var(--accent)]">
+                    <span className="tabular-nums font-mono text-[var(--accent)]">
                       {rec.affected !== null && rec.sample_size !== null
                         ? `${rec.affected}/${rec.sample_size} (${(rec.rate * 100).toFixed(1)}%)`
                         : `${(rec.rate * 100).toFixed(1)}%`}
@@ -178,11 +178,11 @@ export function EvidenceTab({
           )}
 
           {provenance.toolExcerpts.length > 0 && (
-            <div className="mt-2 space-y-2">
+            <div className="mt-2.5 space-y-2">
               {provenance.toolExcerpts.map((excerpt) => (
                 <div
                   key={excerpt.id}
-                  className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] p-2.5 text-[11px]"
+                  className="rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)]/70 p-2.5 text-[11px]"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
@@ -193,7 +193,7 @@ export function EvidenceTab({
                         <span className="font-mono">{excerpt.toolName}</span>
                         {excerpt.section && <span>· {excerpt.section}</span>}
                         {excerpt.truncated && (
-                          <span className="rounded bg-amber-500/15 px-1.5 py-0.25 font-medium text-amber-700 dark:text-amber-300">
+                          <span className="rounded-full bg-[var(--warn-soft)] px-1.5 py-0.25 font-medium text-[var(--warn)]">
                             摘录已截断
                           </span>
                         )}
@@ -204,7 +204,7 @@ export function EvidenceTab({
                         href={excerpt.url}
                         target="_blank"
                         rel="noreferrer"
-                        className="inline-flex shrink-0 items-center gap-0.5 text-[10px] text-[var(--accent)] hover:underline"
+                        className="inline-flex shrink-0 items-center gap-0.5 text-[10px] font-medium text-[var(--accent)] hover:underline"
                       >
                         原文
                         <ExternalLink className="h-2.5 w-2.5" />
@@ -230,7 +230,7 @@ export function EvidenceTab({
 
       {/* Selected row quote inspection drawer */}
       {inspectedRecord !== null && (
-        <div className="rounded-xl border border-indigo-500/35 bg-[var(--bg-canvas)] p-3 text-xs">
+        <div className="apple-card apple-pill-animate rounded-2xl p-3.5 text-xs ring-1 ring-[var(--accent)]/25">
           <div className="flex items-start justify-between gap-2">
             <div>
               <div className="font-semibold text-[var(--text-primary)]">
@@ -259,60 +259,62 @@ export function EvidenceTab({
             <button
               type="button"
               onClick={() => setSelectedRecordId(null)}
-              className="inline-flex h-6 w-6 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-subtle)]"
+              className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-[var(--bg-subtle)] text-[var(--text-muted)] transition hover:text-[var(--text-primary)]"
             >
               <X className="h-3.5 w-3.5" />
             </button>
           </div>
-          <div className="mt-2">
+          <div className="mt-2.5">
             <HighlightedQuote record={inspectedRecord} />
           </div>
         </div>
       )}
 
       {aeComparison === null ? (
-        <div className="py-10 text-center">
-          <BookOpen className="mx-auto mb-2.5 h-8 w-8 text-[var(--text-muted)]" />
-          <p className="text-xs font-medium text-[var(--text-primary)]">
-            临床安全性证据溯源工作台
+        <div className="px-3 py-14 text-center">
+          <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--accent-soft)] text-[var(--accent)]">
+            <BookOpen className="h-5 w-5" />
+          </div>
+          <p className="text-[13px] font-semibold text-[var(--text-primary)]">
+            临床安全性证据溯源
           </p>
-          <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-muted)]">
-            发起临床不良事件核查后，这里将展示跨源口径对比表、Wilson 95% 置信区间森林图、冲突与口径差异解析。点击对话中的任意 PMID / NCT 徽章也可直接在此查看原文。
+          <p className="mt-1.5 text-[11.5px] leading-relaxed text-[var(--text-muted)]">
+            发起临床不良事件核查后，这里将呈现跨源口径对比表、Wilson 95% 置信区间森林图与冲突解析。点击对话中的任意 PMID / NCT 胶囊也可在此核验逐字引句。
           </p>
         </div>
       ) : (
         <>
-          {/* Summary KPI strip */}
-          <div className="grid grid-cols-4 gap-1.5 text-center">
-            <div className="rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2 py-2">
-              <div className="text-sm font-semibold text-[var(--text-primary)]">
+          {/* Summary Bento KPI strip */}
+          <div className="tabular-nums grid grid-cols-4 gap-2 text-center">
+            <div className="apple-card rounded-2xl px-2 py-2.5">
+              <div className="text-[15px] font-semibold text-[var(--text-primary)]">
                 {aeComparison.records.length}
               </div>
-              <div className="text-[10px] text-[var(--text-muted)]">
+              <div className="mt-0.5 text-[10px] text-[var(--text-muted)]">
                 核实记录
               </div>
             </div>
-            <div className="rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2 py-2">
-              <div className="text-sm font-semibold text-rose-600 dark:text-rose-400">
+            <div className="apple-card rounded-2xl px-2 py-2.5">
+              <div className="text-[15px] font-semibold text-[var(--danger)]">
                 {conflictPairs.length}
               </div>
-              <div className="text-[10px] text-[var(--text-muted)]">
+              <div className="mt-0.5 text-[10px] text-[var(--text-muted)]">
                 区间冲突
               </div>
             </div>
-            <div className="rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2 py-2">
-              <div className="text-sm font-semibold text-amber-600 dark:text-amber-400">
+            <div className="apple-card rounded-2xl px-2 py-2.5">
+              <div className="text-[15px] font-semibold text-[var(--warn)]">
                 {nonComparablePairs.length}
               </div>
-              <div className="text-[10px] text-[var(--text-muted)]">
+              <div className="mt-0.5 text-[10px] text-[var(--text-muted)]">
                 口径不可比
               </div>
             </div>
-            <div className="rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2 py-2">
-              <div className="text-sm font-semibold text-indigo-600 dark:text-indigo-400">
+            <div className="apple-card rounded-2xl px-2 py-2.5">
+              <div className="text-[15px] font-semibold text-[var(--accent)]">
                 {aeComparison.gaps.length}
               </div>
-              <div className="text-[10px] text-[var(--text-muted)]">
+              <div className="mt-0.5 text-[10px] text-[var(--text-muted)]">
                 证据缺口
               </div>
             </div>
@@ -321,8 +323,8 @@ export function EvidenceTab({
           {/* Non head-to-head regulatory notice */}
           {aeComparison.query.drugs.length >= 2 &&
             aeComparison.head_to_head_trials.length === 0 && (
-              <div className="flex items-start gap-2 rounded-xl border border-amber-500/35 bg-[var(--warn-soft)] px-3 py-2 text-[11px] text-amber-900 dark:text-amber-200">
-                <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+              <div className="flex items-start gap-2 rounded-2xl border border-[var(--warn-vivid)]/30 bg-[var(--warn-soft)] px-3.5 py-2.5 text-[11px] leading-relaxed text-[var(--text-primary)]">
+                <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--warn)]" />
                 <span>
                   已检索证据中 <strong>{aeComparison.query.drugs.join(" 与 ")}</strong>{" "}
                   缺乏头对头随机对照试验，以下跨试验不良事件数据仅作并列参考，不可直接外推相对风险优劣。
@@ -337,9 +339,9 @@ export function EvidenceTab({
                 type="button"
                 onClick={() => setDrugFilter("all")}
                 className={cn(
-                  "rounded-full px-2.5 py-0.5 font-medium transition",
+                  "rounded-full px-2.5 py-0.75 font-medium transition",
                   drugFilter === "all"
-                    ? "bg-[var(--accent)] text-white"
+                    ? "bg-[var(--accent)] text-white shadow-2xs"
                     : "bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]",
                 )}
               >
@@ -351,9 +353,9 @@ export function EvidenceTab({
                   type="button"
                   onClick={() => setDrugFilter(drug)}
                   className={cn(
-                    "rounded-full px-2.5 py-0.5 font-medium transition",
+                    "rounded-full px-2.5 py-0.75 font-medium transition",
                     drugFilter === drug
-                      ? "bg-[var(--accent)] text-white"
+                      ? "bg-[var(--accent)] text-white shadow-2xs"
                       : "bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]",
                   )}
                 >
@@ -385,24 +387,24 @@ export function EvidenceTab({
           )}
 
           {/* Structured Cross-Source Comparison Matrix */}
-          <div className="overflow-hidden rounded-xl border border-[var(--border-default)]">
-            <div className="border-b border-[var(--border-default)] bg-[var(--bg-subtle)] px-3 py-2 text-xs font-semibold text-[var(--text-primary)]">
+          <div className="apple-card overflow-hidden rounded-2xl">
+            <div className="border-b border-[var(--border-default)] bg-[var(--bg-subtle)]/65 px-3.5 py-2.5 text-xs font-semibold text-[var(--text-primary)]">
               跨源不良事件口径对比表（{filteredRecords.length} 条）
             </div>
             <div className="overflow-x-auto">
-              <table className="w-full border-collapse text-left text-[11px]">
-                <thead className="bg-[var(--bg-canvas)] text-[10px] text-[var(--text-muted)]">
+              <table className="tabular-nums w-full border-collapse text-left text-[11px]">
+                <thead className="bg-[var(--bg-canvas)]/70 text-[10px] text-[var(--text-muted)]">
                   <tr>
-                    <th className="border-b border-[var(--border-default)] px-2 py-1.5">
+                    <th className="border-b border-[var(--border-default)] px-2.5 py-2 font-medium">
                       药物 / 组别
                     </th>
-                    <th className="border-b border-[var(--border-default)] px-2 py-1.5">
+                    <th className="border-b border-[var(--border-default)] px-2.5 py-2 font-medium">
                       来源 / 试验
                     </th>
-                    <th className="border-b border-[var(--border-default)] px-2 py-1.5">
+                    <th className="border-b border-[var(--border-default)] px-2.5 py-2 font-medium">
                       口径与分期
                     </th>
-                    <th className="border-b border-[var(--border-default)] px-2 py-1.5 text-right">
+                    <th className="border-b border-[var(--border-default)] px-2.5 py-2 text-right font-medium">
                       发生率 (95% CI)
                     </th>
                   </tr>
@@ -423,10 +425,10 @@ export function EvidenceTab({
                           "cursor-pointer transition",
                           selected
                             ? "bg-[var(--accent-soft)]"
-                            : "hover:bg-[var(--bg-subtle)]/60",
+                            : "hover:bg-[var(--bg-subtle)]/55",
                         )}
                       >
-                        <td className="px-2 py-2 align-top">
+                        <td className="px-2.5 py-2 align-top">
                           <div className="font-semibold text-[var(--text-primary)]">
                             {rec.drug}
                           </div>
@@ -435,49 +437,51 @@ export function EvidenceTab({
                             {rec.dose ? ` · ${rec.dose}` : ""}
                           </div>
                         </td>
-                        <td className="px-2 py-2 align-top">
+                        <td className="px-2.5 py-2 align-top">
                           <div className="font-mono text-[10px] font-medium text-[var(--accent)]">
                             {rec.source_id}
                           </div>
                           <div className="text-[10px] text-[var(--text-muted)]">
-                            {rec.trial_name ?? rec.trial_id ?? SOURCE_TYPE_LABELS[rec.source_type]}
+                            {rec.trial_name ??
+                              rec.trial_id ??
+                              SOURCE_TYPE_LABELS[rec.source_type]}
                           </div>
                         </td>
-                        <td className="px-2 py-2 align-top">
+                        <td className="px-2.5 py-2 align-top">
                           <div className="flex flex-wrap gap-1">
                             <span
                               className={cn(
-                                "rounded px-1.5 py-0.25 text-[10px] font-medium",
+                                "rounded-full px-1.75 py-0.25 text-[10px] font-medium",
                                 rec.severity === "serious"
-                                  ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
-                                  : "bg-indigo-500/12 text-indigo-700 dark:text-indigo-300",
+                                  ? "bg-[var(--warn-soft)] text-[var(--warn)]"
+                                  : "bg-[var(--accent-soft)] text-[var(--accent)]",
                               )}
                             >
                               {SEVERITY_LABELS[rec.severity]}
                             </span>
                             {rec.attribution && (
-                              <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.25 text-[10px] text-[var(--text-secondary)]">
+                              <span className="rounded-md bg-[var(--bg-subtle)] px-1.5 py-0.25 text-[10px] text-[var(--text-secondary)]">
                                 {ATTRIBUTION_LABELS[rec.attribution]}
                               </span>
                             )}
                             {rec.phase && (
-                              <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.25 text-[10px] text-[var(--text-muted)]">
+                              <span className="rounded-md bg-[var(--bg-subtle)] px-1.5 py-0.25 text-[10px] text-[var(--text-muted)]">
                                 {PHASE_LABELS[rec.phase]}
                               </span>
                             )}
                             {rec.indication && (
-                              <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.25 text-[10px] text-[var(--text-muted)]">
+                              <span className="rounded-md bg-[var(--bg-subtle)] px-1.5 py-0.25 text-[10px] text-[var(--text-muted)]">
                                 {INDICATION_LABELS[rec.indication]}
                               </span>
                             )}
                             {!inScope && (
-                              <span className="rounded border border-[var(--border-strong)] px-1 text-[9px] text-[var(--text-muted)]">
+                              <span className="rounded-md border border-[var(--border-strong)] px-1 text-[9px] text-[var(--text-muted)]">
                                 口径外
                               </span>
                             )}
                           </div>
                         </td>
-                        <td className="px-2 py-2 text-right align-top font-mono">
+                        <td className="px-2.5 py-2 text-right align-top font-mono">
                           <div className="font-semibold text-[var(--text-primary)]">
                             {(rec.rate * 100).toFixed(1)}%
                           </div>
@@ -504,9 +508,9 @@ export function EvidenceTab({
           {/* Pairwise comparability findings */}
           {aeComparison.pairs.length > 0 && (
             <div className="space-y-2">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
+              <div className="flex items-center gap-1.5 px-0.5 text-xs font-semibold text-[var(--text-primary)]">
                 <Scale className="h-3.5 w-3.5 text-[var(--accent)]" />
-                <span>
+                <span className="tabular-nums">
                   成对可比性核查（冲突 {conflictPairs.length} · 口径差异{" "}
                   {nonComparablePairs.length} · 一致 {consistentPairs.length}）
                 </span>
@@ -526,22 +530,22 @@ export function EvidenceTab({
                     <div
                       key={`${pair.left_id}-${pair.right_id}-${idx}`}
                       className={cn(
-                        "rounded-xl border p-2.5 text-[11px]",
+                        "rounded-2xl border p-3 text-[11px]",
                         isConflict
-                          ? "border-rose-500/35 bg-[var(--danger-soft)]"
+                          ? "border-[var(--danger-vivid)]/30 bg-[var(--danger-soft)]"
                           : isConsistent
-                            ? "border-emerald-500/25 bg-[var(--chem-soft)]"
-                            : "border-[var(--border-default)] bg-[var(--bg-canvas)]/70",
+                            ? "border-[var(--chem-vivid)]/25 bg-[var(--chem-soft)]"
+                            : "apple-card",
                       )}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
+                        <div className="flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
                           {isConflict ? (
-                            <ShieldAlert className="h-3.5 w-3.5 text-rose-600" />
+                            <ShieldAlert className="h-3.5 w-3.5 text-[var(--danger-vivid)]" />
                           ) : isConsistent ? (
-                            <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+                            <CheckCircle2 className="h-3.5 w-3.5 text-[var(--chem-vivid)]" />
                           ) : (
-                            <AlertTriangle className="h-3.5 w-3.5 text-amber-600" />
+                            <AlertTriangle className="h-3.5 w-3.5 text-[var(--warn-vivid)]" />
                           )}
                           <span>
                             {pair.drug} · {pair.term_key ?? "汇总"}
@@ -551,10 +555,10 @@ export function EvidenceTab({
                           className={cn(
                             "rounded-full px-2 py-0.25 text-[10px] font-medium",
                             isConflict
-                              ? "bg-rose-600 text-white"
+                              ? "bg-[var(--danger-vivid)] text-white"
                               : isConsistent
-                                ? "bg-emerald-600 text-white"
-                                : "bg-amber-500/20 text-amber-800 dark:text-amber-200",
+                                ? "bg-[var(--chem)] text-white"
+                                : "bg-[var(--warn-soft)] text-[var(--warn)]",
                           )}
                         >
                           {isConflict
@@ -565,7 +569,7 @@ export function EvidenceTab({
                         </span>
                       </div>
 
-                      <div className="mt-1 font-mono text-[10px] text-[var(--text-secondary)]">
+                      <div className="tabular-nums mt-1 font-mono text-[10px] text-[var(--text-secondary)]">
                         {left.source_id} ({(left.rate * 100).toFixed(1)}%) vs{" "}
                         {right.source_id} ({(right.rate * 100).toFixed(1)}%)
                       </div>
@@ -575,7 +579,7 @@ export function EvidenceTab({
                           {pair.reasons.map((dim) => (
                             <span
                               key={dim}
-                              className="rounded bg-[var(--bg-surface)] px-1.5 py-0.5 text-[10px] text-[var(--text-secondary)]"
+                              className="rounded-md bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--text-secondary)]"
                             >
                               差异：{DIMENSION_LABELS[dim]}
                             </span>
@@ -593,7 +597,7 @@ export function EvidenceTab({
           {(aeComparison.gaps.length > 0 ||
             aeComparison.incomplete_trial_tables.length > 0 ||
             aeComparison.discarded.length > 0) && (
-            <div className="space-y-2 rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)]/60 p-3 text-[11px]">
+            <div className="apple-card space-y-2.5 rounded-2xl p-3.5 text-[11px]">
               {aeComparison.gaps.length > 0 && (
                 <div>
                   <div className="font-semibold text-[var(--text-primary)]">
@@ -613,7 +617,7 @@ export function EvidenceTab({
 
               {aeComparison.incomplete_trial_tables.length > 0 && (
                 <div>
-                  <div className="font-semibold text-amber-700 dark:text-amber-300">
+                  <div className="font-semibold text-[var(--warn)]">
                     登记表截断待核实 ({aeComparison.incomplete_trial_tables.length})
                   </div>
                   <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[var(--text-secondary)]">

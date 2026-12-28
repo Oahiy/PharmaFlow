@@ -1,5 +1,5 @@
 import { X } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 
 import type { TemplateRecord, TemplateUpsertRequest } from "../../types/api.ts";
 
@@ -36,6 +36,16 @@ export function TemplateModal({
     initial?.search_terms.join("\n") ?? "KRAS G12C\nNSCLC",
   );
   const [localError, setLocalError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [onClose]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -90,26 +100,35 @@ export function TemplateModal({
     });
   };
 
+  const inputClass =
+    "h-9 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 text-xs text-[var(--text-primary)] outline-none transition focus:border-[var(--accent)] focus:bg-[var(--bg-surface)] focus:ring-3 focus:ring-[var(--accent)]/15";
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-4 backdrop-blur-[1px]">
-      <div className="w-full max-w-md rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] shadow-xl">
-        <div className="flex items-center justify-between border-b border-[var(--border-default)] px-4 py-3">
-          <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+    <div
+      onClick={onClose}
+      className="apple-backdrop-animate fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-4 backdrop-blur-sm"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="apple-sheet-animate w-full max-w-md overflow-hidden rounded-3xl border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-[var(--shadow-floating)]"
+      >
+        <div className="apple-glass flex items-center justify-between border-b border-[var(--border-default)] px-5 py-3.5">
+          <h3 className="text-sm font-semibold tracking-tight text-[var(--text-primary)]">
             {initial === null ? "新建靶点筛选模板" : `编辑模板 · ${initial.target}`}
           </h3>
           <button
             type="button"
             onClick={onClose}
-            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-[var(--bg-subtle)] text-[var(--text-secondary)] transition hover:text-[var(--text-primary)] active:scale-95"
           >
-            <X className="h-4 w-4" />
+            <X className="h-3.5 w-3.5" />
           </button>
         </div>
 
-        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-3 p-4">
+        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-3.5 p-5">
           <div>
             <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-              靶点名称（将自动规范化为大写空格形式）
+              靶点名称（自动规范化为大写空格格式）
             </label>
             <input
               type="text"
@@ -117,7 +136,7 @@ export function TemplateModal({
               disabled={initial !== null}
               onChange={(e) => setTarget(e.target.value)}
               placeholder="例如 KRAS G12C"
-              className="h-9 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 font-mono text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)] disabled:opacity-65"
+              className={`${inputClass} font-mono disabled:opacity-65`}
             />
           </div>
 
@@ -131,7 +150,7 @@ export function TemplateModal({
                 step="any"
                 value={maxMw}
                 onChange={(e) => setMaxMw(e.target.value)}
-                className="h-8.5 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                className={`${inputClass} tabular-nums`}
               />
             </div>
             <div>
@@ -143,7 +162,7 @@ export function TemplateModal({
                 step="any"
                 value={maxLogp}
                 onChange={(e) => setMaxLogp(e.target.value)}
-                className="h-8.5 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                className={`${inputClass} tabular-nums`}
               />
             </div>
           </div>
@@ -158,7 +177,7 @@ export function TemplateModal({
                 min={0}
                 value={maxHbd}
                 onChange={(e) => setMaxHbd(e.target.value)}
-                className="h-8.5 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                className={`${inputClass} tabular-nums`}
               />
             </div>
             <div>
@@ -170,7 +189,7 @@ export function TemplateModal({
                 min={0}
                 value={maxHba}
                 onChange={(e) => setMaxHba(e.target.value)}
-                className="h-8.5 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                className={`${inputClass} tabular-nums`}
               />
             </div>
             <div>
@@ -183,7 +202,7 @@ export function TemplateModal({
                 max={4}
                 value={maxViolations}
                 onChange={(e) => setMaxViolations(e.target.value)}
-                className="h-8.5 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                className={`${inputClass} tabular-nums`}
               />
             </div>
           </div>
@@ -196,28 +215,28 @@ export function TemplateModal({
               rows={3}
               value={termsText}
               onChange={(e) => setTermsText(e.target.value)}
-              className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] p-2.5 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+              className="w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] p-3 text-xs text-[var(--text-primary)] outline-none transition focus:border-[var(--accent)] focus:bg-[var(--bg-surface)] focus:ring-3 focus:ring-[var(--accent)]/15"
             />
           </div>
 
           {(localError !== null || error !== null) && (
-            <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
+            <div className="rounded-xl border border-[var(--danger-vivid)]/25 bg-[var(--danger-soft)] px-3 py-2 text-xs text-[var(--danger)]">
               {localError ?? error}
             </div>
           )}
 
-          <div className="flex justify-end gap-2 pt-1">
+          <div className="flex justify-end gap-2 pt-1.5">
             <button
               type="button"
               onClick={onClose}
-              className="h-8.5 rounded-lg border border-[var(--border-default)] px-3.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"
+              className="h-9 rounded-xl bg-[var(--bg-subtle)] px-4 text-xs font-medium text-[var(--text-secondary)] transition hover:text-[var(--text-primary)] active:scale-95"
             >
               取消
             </button>
             <button
               type="submit"
               disabled={saving}
-              className="h-8.5 rounded-lg bg-[var(--accent)] px-4 text-xs font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-60"
+              className="h-9 rounded-xl bg-[var(--accent)] px-4.5 text-xs font-medium text-white shadow-xs transition hover:bg-[var(--accent-hover)] active:scale-95 disabled:opacity-60"
             >
               {saving ? "保存中..." : "保存至长期记忆"}
             </button>

@@ -11,6 +11,7 @@ import {
   LayoutGrid,
   Search,
   Table as TableIcon,
+  X,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
@@ -159,23 +160,23 @@ export function MoleculesAndSandboxTab({
     data.molecules.filter((row) => !row.valid).length;
 
   return (
-    <div className="space-y-3 p-3.5">
-      {/* Sub-navigation between Molecules and Sandbox */}
-      <div className="grid grid-cols-2 gap-1 rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)] p-1">
+    <div className="space-y-3 px-3.5 pb-4 pt-1.5">
+      {/* Apple Segmented Sub-navigation */}
+      <div className="apple-segmented grid grid-cols-2 gap-0.5">
         <button
           type="button"
           onClick={() => setSubTab("molecules")}
           className={cn(
-            "inline-flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-medium transition",
+            "inline-flex items-center justify-center gap-1.5 rounded-[8px] py-1.5 text-[11.5px] font-medium transition-all",
             subTab === "molecules"
-              ? "bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-2xs"
+              ? "apple-segmented-active"
               : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]",
           )}
         >
-          <FlaskConical className="h-3.5 w-3.5 text-emerald-600" />
+          <FlaskConical className="h-3.5 w-3.5 text-[var(--chem)]" />
           <span>2D 分子与筛选</span>
           {data.molecules.length > 0 && (
-            <span className="rounded-full bg-[var(--bg-subtle)] px-1.5 text-[10px] text-[var(--text-muted)]">
+            <span className="tabular-nums text-[10px] text-[var(--text-muted)]">
               {data.molecules.length}
             </span>
           )}
@@ -185,16 +186,16 @@ export function MoleculesAndSandboxTab({
           type="button"
           onClick={() => setSubTab("sandbox")}
           className={cn(
-            "inline-flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-medium transition",
+            "inline-flex items-center justify-center gap-1.5 rounded-[8px] py-1.5 text-[11.5px] font-medium transition-all",
             subTab === "sandbox"
-              ? "bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-2xs"
+              ? "apple-segmented-active"
               : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]",
           )}
         >
-          <Code2 className="h-3.5 w-3.5 text-indigo-500" />
+          <Code2 className="h-3.5 w-3.5 text-[var(--accent)]" />
           <span>沙盒代码与图表</span>
           {data.sandboxRuns.length + data.allArtifacts.length > 0 && (
-            <span className="rounded-full bg-[var(--bg-subtle)] px-1.5 text-[10px] text-[var(--text-muted)]">
+            <span className="tabular-nums text-[10px] text-[var(--text-muted)]">
               {data.allArtifacts.length || data.sandboxRuns.length}
             </span>
           )}
@@ -209,46 +210,50 @@ export function MoleculesAndSandboxTab({
           onPreviewDataset={onPreviewDataset}
         />
       ) : !hasMolecules ? (
-        <div className="py-12 text-center">
-          <FlaskConical className="mx-auto mb-2.5 h-8 w-8 text-[var(--text-muted)]" />
-          <p className="text-xs font-medium text-[var(--text-primary)]">
-            2D 分子结构与类药性工作台
+        <div className="px-3 py-14 text-center">
+          <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--chem-soft)] text-[var(--chem)]">
+            <FlaskConical className="h-5 w-5" />
+          </div>
+          <p className="text-[13px] font-semibold text-[var(--text-primary)]">
+            2D 分子结构与类药性筛选
           </p>
-          <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-muted)]">
+          <p className="mt-1.5 text-[11.5px] leading-relaxed text-[var(--text-muted)]">
             执行性质计算、Lipinski/PAINS 筛选或分子改造后，所有候选分子将自动以 RDKit 2D 结构卡片与多维排序表呈现于此。
           </p>
         </div>
       ) : (
         <>
-          {/* Screening KPI strip */}
-          <div className="grid grid-cols-4 gap-1.5 text-center">
-            <div className="rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2 py-2">
-              <div className="text-sm font-semibold text-[var(--text-primary)]">
+          {/* Screening Bento KPI strip */}
+          <div className="tabular-nums grid grid-cols-4 gap-2 text-center">
+            <div className="apple-card rounded-2xl px-2 py-2.5">
+              <div className="text-[15px] font-semibold text-[var(--text-primary)]">
                 {totalCount}
               </div>
-              <div className="text-[10px] text-[var(--text-muted)]">总分子</div>
+              <div className="mt-0.5 text-[10px] text-[var(--text-muted)]">
+                总分子
+              </div>
             </div>
-            <div className="rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2 py-2">
-              <div className="text-sm font-semibold text-emerald-600 dark:text-emerald-400">
+            <div className="apple-card rounded-2xl px-2 py-2.5">
+              <div className="text-[15px] font-semibold text-[var(--chem)]">
                 {passedCount}
               </div>
-              <div className="text-[10px] text-[var(--text-muted)]">
+              <div className="mt-0.5 text-[10px] text-[var(--text-muted)]">
                 通过筛选
               </div>
             </div>
-            <div className="rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2 py-2">
-              <div className="text-sm font-semibold text-rose-600 dark:text-rose-400">
+            <div className="apple-card rounded-2xl px-2 py-2.5">
+              <div className="text-[15px] font-semibold text-[var(--danger)]">
                 {painsCount}
               </div>
-              <div className="text-[10px] text-[var(--text-muted)]">
+              <div className="mt-0.5 text-[10px] text-[var(--text-muted)]">
                 PAINS 命中
               </div>
             </div>
-            <div className="rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2 py-2">
-              <div className="text-sm font-semibold text-amber-600 dark:text-amber-400">
+            <div className="apple-card rounded-2xl px-2 py-2.5">
+              <div className="text-[15px] font-semibold text-[var(--warn)]">
                 {invalidCount}
               </div>
-              <div className="text-[10px] text-[var(--text-muted)]">
+              <div className="mt-0.5 text-[10px] text-[var(--text-muted)]">
                 非法 SMILES
               </div>
             </div>
@@ -256,8 +261,8 @@ export function MoleculesAndSandboxTab({
 
           {/* Derived dataset quick actions */}
           {data.derivedDatasetIds.length > 0 && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-500/25 bg-[var(--accent-soft)] px-3 py-2 text-[11px]">
-              <span className="truncate font-mono text-[var(--accent)]">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--accent)]/22 bg-[var(--accent-soft)] px-3.5 py-2 text-[11px]">
+              <span className="truncate font-mono font-medium text-[var(--accent)]">
                 派生性质集：{data.derivedDatasetIds[data.derivedDatasetIds.length - 1]}
               </span>
               <div className="flex items-center gap-1.5">
@@ -268,7 +273,7 @@ export function MoleculesAndSandboxTab({
                       data.derivedDatasetIds[data.derivedDatasetIds.length - 1],
                     )
                   }
-                  className="inline-flex items-center gap-1 rounded-md bg-[var(--bg-surface)] px-2 py-0.5 text-[10px] font-medium text-[var(--text-primary)] hover:text-[var(--accent)]"
+                  className="inline-flex items-center gap-1 rounded-full bg-[var(--bg-surface)] px-2.5 py-0.75 text-[10px] font-medium text-[var(--text-primary)] shadow-2xs transition hover:text-[var(--accent)] active:scale-95"
                 >
                   <Eye className="h-3 w-3" />
                   预览
@@ -278,7 +283,7 @@ export function MoleculesAndSandboxTab({
                     data.derivedDatasetIds[data.derivedDatasetIds.length - 1],
                   )}
                   download={`${data.derivedDatasetIds[data.derivedDatasetIds.length - 1]}.csv`}
-                  className="inline-flex items-center gap-1 rounded-md bg-[var(--accent)] px-2 py-0.5 text-[10px] font-medium text-white hover:bg-[var(--accent-hover)]"
+                  className="inline-flex items-center gap-1 rounded-full bg-[var(--accent)] px-2.5 py-0.75 text-[10px] font-medium text-white transition hover:bg-[var(--accent-hover)] active:scale-95"
                 >
                   <Download className="h-3 w-3" />
                   下载 CSV
@@ -297,19 +302,28 @@ export function MoleculesAndSandboxTab({
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder="搜索 ChEMBL ID / SMILES..."
-                  className="h-7.5 w-full rounded-lg border border-[var(--border-default)] bg-[var(--bg-canvas)] pl-8 pr-2 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                  className="h-7.5 w-full rounded-lg border border-transparent bg-[var(--bg-subtle)] pl-8 pr-7 text-xs text-[var(--text-primary)] outline-none transition placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:bg-[var(--bg-surface)] focus:ring-3 focus:ring-[var(--accent)]/15"
                 />
+                {search.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setSearch("")}
+                    className="absolute right-2 top-1.5 inline-flex h-4.5 w-4.5 items-center justify-center rounded-full bg-[var(--text-muted)]/25 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  >
+                    <X className="h-2.5 w-2.5" />
+                  </button>
+                )}
               </div>
 
-              <div className="inline-flex rounded-lg border border-[var(--border-default)] bg-[var(--bg-canvas)] p-0.5">
+              <div className="apple-segmented inline-flex">
                 <button
                   type="button"
                   onClick={() => setViewMode("grid")}
                   title="2D 分子卡片网格"
                   className={cn(
-                    "inline-flex h-6.5 items-center gap-1 rounded-md px-2 text-[11px] font-medium transition",
+                    "inline-flex h-6.5 items-center gap-1 rounded-[7px] px-2 text-[11px] font-medium transition-all",
                     viewMode === "grid"
-                      ? "bg-[var(--bg-surface)] text-[var(--accent)] shadow-2xs"
+                      ? "apple-segmented-active"
                       : "text-[var(--text-muted)] hover:text-[var(--text-primary)]",
                   )}
                 >
@@ -321,9 +335,9 @@ export function MoleculesAndSandboxTab({
                   onClick={() => setViewMode("table")}
                   title="排序数据表"
                   className={cn(
-                    "inline-flex h-6.5 items-center gap-1 rounded-md px-2 text-[11px] font-medium transition",
+                    "inline-flex h-6.5 items-center gap-1 rounded-[7px] px-2 text-[11px] font-medium transition-all",
                     viewMode === "table"
-                      ? "bg-[var(--bg-surface)] text-[var(--accent)] shadow-2xs"
+                      ? "apple-segmented-active"
                       : "text-[var(--text-muted)] hover:text-[var(--text-primary)]",
                   )}
                 >
@@ -336,7 +350,7 @@ export function MoleculesAndSandboxTab({
                 type="button"
                 onClick={handleExportCsv}
                 title="导出当前筛选分子为 CSV"
-                className="inline-flex h-7.5 items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                className="inline-flex h-7.5 items-center gap-1 rounded-lg bg-[var(--bg-subtle)] px-2.5 text-[11px] font-medium text-[var(--text-secondary)] transition hover:text-[var(--text-primary)] active:scale-95"
               >
                 <Download className="h-3.5 w-3.5" />
                 导出
@@ -359,9 +373,9 @@ export function MoleculesAndSandboxTab({
                     type="button"
                     onClick={() => setStatusFilter(id)}
                     className={cn(
-                      "rounded-full px-2 py-0.5 font-medium transition",
+                      "rounded-full px-2.5 py-0.5 font-medium transition",
                       statusFilter === id
-                        ? "bg-[var(--accent)] text-white"
+                        ? "bg-[var(--accent)] text-white shadow-2xs"
                         : "bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]",
                     )}
                   >
@@ -371,11 +385,11 @@ export function MoleculesAndSandboxTab({
               </div>
 
               <div className="flex items-center gap-1">
-                <span className="text-[var(--text-muted)]">排序:</span>
+                <span className="text-[var(--text-muted)]">排序</span>
                 <select
                   value={sortBy}
                   onChange={(e) => toggleSort(e.target.value as MoleculeSortKey)}
-                  className="rounded border border-[var(--border-default)] bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[10px] text-[var(--text-primary)] outline-none"
+                  className="rounded-md bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-primary)] outline-none"
                 >
                   <option value="index">默认顺序</option>
                   <option value="qed">QED</option>
@@ -389,7 +403,7 @@ export function MoleculesAndSandboxTab({
                   onClick={() =>
                     setSortDir((prev) => (prev === "asc" ? "desc" : "asc"))
                   }
-                  className="inline-flex h-5.5 w-5.5 items-center justify-center rounded border border-[var(--border-default)] bg-[var(--bg-canvas)] text-[var(--text-secondary)]"
+                  className="inline-flex h-5.5 w-5.5 items-center justify-center rounded-md bg-[var(--bg-subtle)] text-[var(--text-secondary)] transition hover:text-[var(--text-primary)]"
                   title={sortDir === "asc" ? "当前升序" : "当前降序"}
                 >
                   {sortDir === "asc" ? (
@@ -403,7 +417,7 @@ export function MoleculesAndSandboxTab({
           </div>
 
           {filtered.length === 0 ? (
-            <div className="py-8 text-center text-xs text-[var(--text-muted)]">
+            <div className="py-10 text-center text-xs text-[var(--text-muted)]">
               当前过滤条件下没有匹配的分子
             </div>
           ) : viewMode === "grid" ? (
@@ -425,7 +439,7 @@ export function MoleculesAndSandboxTab({
               </div>
 
               {totalPages > 1 && (
-                <div className="flex items-center justify-between pt-1 text-[11px] text-[var(--text-secondary)]">
+                <div className="tabular-nums flex items-center justify-between pt-1 text-[11px] text-[var(--text-secondary)]">
                   <span>
                     第 {page + 1} / {totalPages} 页（共 {filtered.length} 个）
                   </span>
@@ -434,7 +448,7 @@ export function MoleculesAndSandboxTab({
                       type="button"
                       disabled={page === 0}
                       onClick={() => setPage((p) => Math.max(0, p - 1))}
-                      className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[var(--border-default)] hover:bg-[var(--bg-subtle)] disabled:opacity-40"
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--bg-subtle)] transition hover:text-[var(--text-primary)] disabled:opacity-40"
                     >
                       <ChevronLeft className="h-3.5 w-3.5" />
                     </button>
@@ -444,7 +458,7 @@ export function MoleculesAndSandboxTab({
                       onClick={() =>
                         setPage((p) => Math.min(totalPages - 1, p + 1))
                       }
-                      className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[var(--border-default)] hover:bg-[var(--bg-subtle)] disabled:opacity-40"
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--bg-subtle)] transition hover:text-[var(--text-primary)] disabled:opacity-40"
                     >
                       <ChevronRight className="h-3.5 w-3.5" />
                     </button>
@@ -453,33 +467,33 @@ export function MoleculesAndSandboxTab({
               )}
             </>
           ) : (
-            <div className="overflow-hidden rounded-xl border border-[var(--border-default)]">
+            <div className="apple-card overflow-hidden rounded-2xl">
               <div className="max-h-[30rem] overflow-auto">
-                <table className="w-full border-collapse text-left text-[11px]">
-                  <thead className="sticky top-0 z-10 bg-[var(--bg-subtle)] text-[10px] text-[var(--text-secondary)]">
+                <table className="tabular-nums w-full border-collapse text-left text-[11px]">
+                  <thead className="apple-glass sticky top-0 z-10 text-[10px] text-[var(--text-secondary)]">
                     <tr>
-                      <th className="border-b border-[var(--border-default)] px-2 py-1.5">
+                      <th className="border-b border-[var(--border-default)] px-2.5 py-2 font-medium">
                         分子 / SMILES
                       </th>
                       <th
                         onClick={() => toggleSort("mw")}
-                        className="cursor-pointer border-b border-[var(--border-default)] px-2 py-1.5 text-right hover:text-[var(--accent)]"
+                        className="cursor-pointer border-b border-[var(--border-default)] px-2 py-2 text-right font-medium hover:text-[var(--accent)]"
                       >
                         MW
                       </th>
                       <th
                         onClick={() => toggleSort("logp")}
-                        className="cursor-pointer border-b border-[var(--border-default)] px-2 py-1.5 text-right hover:text-[var(--accent)]"
+                        className="cursor-pointer border-b border-[var(--border-default)] px-2 py-2 text-right font-medium hover:text-[var(--accent)]"
                       >
                         LogP
                       </th>
                       <th
                         onClick={() => toggleSort("qed")}
-                        className="cursor-pointer border-b border-[var(--border-default)] px-2 py-1.5 text-right hover:text-[var(--accent)]"
+                        className="cursor-pointer border-b border-[var(--border-default)] px-2 py-2 text-right font-medium hover:text-[var(--accent)]"
                       >
                         QED
                       </th>
-                      <th className="border-b border-[var(--border-default)] px-2 py-1.5">
+                      <th className="border-b border-[var(--border-default)] px-2.5 py-2 font-medium">
                         状态
                       </th>
                     </tr>
@@ -489,10 +503,10 @@ export function MoleculesAndSandboxTab({
                       <tr
                         key={row.key}
                         onClick={() => setInspected(row)}
-                        className="cursor-pointer hover:bg-[var(--bg-subtle)]/60"
+                        className="cursor-pointer transition hover:bg-[var(--bg-subtle)]/55"
                       >
-                        <td className="max-w-36 px-2 py-1.5">
-                          <div className="truncate font-mono text-[10px] font-semibold text-[var(--text-primary)]">
+                        <td className="max-w-36 px-2.5 py-2">
+                          <div className="truncate font-mono text-[10.5px] font-semibold text-[var(--text-primary)]">
                             {row.chemblId ??
                               row.ruleDescription ??
                               `#${row.index + 1}`}
@@ -504,26 +518,26 @@ export function MoleculesAndSandboxTab({
                             {row.smiles}
                           </div>
                         </td>
-                        <td className="px-2 py-1.5 text-right font-mono text-[10px]">
+                        <td className="px-2 py-2 text-right font-mono text-[10.5px]">
                           {row.mw === null ? "—" : row.mw.toFixed(1)}
                         </td>
-                        <td className="px-2 py-1.5 text-right font-mono text-[10px]">
+                        <td className="px-2 py-2 text-right font-mono text-[10.5px]">
                           {row.logp === null ? "—" : row.logp.toFixed(2)}
                         </td>
-                        <td className="px-2 py-1.5 text-right font-mono text-[10px]">
+                        <td className="px-2 py-2 text-right font-mono text-[10.5px]">
                           {row.qed === null ? "—" : row.qed.toFixed(3)}
                         </td>
-                        <td className="px-2 py-1.5 text-[10px]">
+                        <td className="px-2.5 py-2 text-[10px]">
                           {!row.valid ? (
-                            <span className="rounded bg-rose-500/15 px-1.5 py-0.25 text-rose-700 dark:text-rose-300">
+                            <span className="rounded-full bg-[var(--danger-soft)] px-2 py-0.25 font-medium text-[var(--danger)]">
                               非法
                             </span>
                           ) : row.passesFilter === true ? (
-                            <span className="rounded bg-emerald-500/15 px-1.5 py-0.25 text-emerald-700 dark:text-emerald-300">
+                            <span className="rounded-full bg-[var(--chem-soft)] px-2 py-0.25 font-medium text-[var(--chem)]">
                               通过
                             </span>
                           ) : row.passesFilter === false ? (
-                            <span className="rounded bg-amber-500/15 px-1.5 py-0.25 text-amber-800 dark:text-amber-300">
+                            <span className="rounded-full bg-[var(--warn-soft)] px-2 py-0.25 font-medium text-[var(--warn)]">
                               {row.painsAlerts && row.painsAlerts.length > 0
                                 ? "PAINS"
                                 : "Lipinski"}

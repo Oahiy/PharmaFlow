@@ -27,15 +27,15 @@ interface DatasetPanelProps {
 const KIND_META: Record<DatasetKind, { label: string; style: string }> = {
   builtin: {
     label: "内置示例",
-    style: "bg-indigo-500/12 text-indigo-700 dark:text-indigo-300",
+    style: "bg-[var(--accent-soft)] text-[var(--accent)]",
   },
   uploaded: {
     label: "已上传",
-    style: "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300",
+    style: "bg-[var(--chem-soft)] text-[var(--chem)]",
   },
   derived: {
     label: "性质派生",
-    style: "bg-amber-500/15 text-amber-700 dark:text-amber-300",
+    style: "bg-[var(--warn-soft)] text-[var(--warn)]",
   },
 };
 
@@ -65,7 +65,7 @@ export function DatasetPanel({
 
   return (
     <div className="flex h-full flex-col">
-      <div className="p-3 pb-2">
+      <div className="px-3 pb-2.5 pt-1.5">
         <input
           ref={inputRef}
           type="file"
@@ -93,23 +93,25 @@ export function DatasetPanel({
             void handleFiles(e.dataTransfer.files);
           }}
           className={cn(
-            "flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed px-3 py-4 text-center transition",
+            "flex cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed px-3 py-4 text-center transition-all",
             dragOver
-              ? "border-[var(--accent)] bg-[var(--accent-soft)]"
-              : "border-[var(--border-strong)] bg-[var(--bg-canvas)] hover:border-[var(--accent)]",
+              ? "scale-[1.01] border-[var(--accent)] bg-[var(--accent-soft)]"
+              : "border-[var(--border-strong)] bg-[var(--bg-surface)]/70 hover:border-[var(--accent)] hover:bg-[var(--bg-surface)]",
           )}
         >
-          <Upload className="mb-1.5 h-4 w-4 text-[var(--accent)]" />
+          <div className="mb-1.5 flex h-7 w-7 items-center justify-center rounded-full bg-[var(--accent-soft)] text-[var(--accent)]">
+            <Upload className="h-3.5 w-3.5" />
+          </div>
           <div className="text-xs font-medium text-[var(--text-primary)]">
-            {uploading ? "正在校验并上传 CSV..." : "拖拽或点击上传候选分子 CSV"}
+            {uploading ? "正在校验并导入 CSV..." : "拖拽或点击导入分子库 CSV"}
           </div>
           <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
-            UTF-8 编码，表头须包含小写 smiles 列
+            UTF-8 编码，表头包含小写 <code>smiles</code> 列
           </div>
         </div>
 
         {uploadError !== null && (
-          <div className="mt-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-2 text-xs text-rose-700 dark:text-rose-300">
+          <div className="mt-2 rounded-xl border border-[var(--danger-vivid)]/25 bg-[var(--danger-soft)] px-2.5 py-2 text-xs text-[var(--danger)]">
             {uploadError}
           </div>
         )}
@@ -117,7 +119,7 @@ export function DatasetPanel({
 
       <div className="flex-1 space-y-2 overflow-y-auto px-3 pb-3">
         {datasets.length === 0 ? (
-          <div className="py-8 text-center text-xs text-[var(--text-muted)]">
+          <div className="py-10 text-center text-xs text-[var(--text-muted)]">
             暂无可用数据集
           </div>
         ) : (
@@ -130,12 +132,9 @@ export function DatasetPanel({
               <div
                 key={ds.dataset_id}
                 className={cn(
-                  "rounded-xl border p-2.5 transition",
-                  attached
-                    ? "border-emerald-500/45 bg-[var(--chem-soft)]"
-                    : previewing
-                      ? "border-indigo-500/40 bg-[var(--accent-soft)]"
-                      : "border-[var(--border-default)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)]",
+                  "apple-card rounded-2xl p-3 transition-all",
+                  attached && "ring-[1.5px] ring-[var(--chem-vivid)]/55",
+                  !attached && previewing && "ring-[1.5px] ring-[var(--accent)]/45",
                 )}
               >
                 <div className="flex items-start justify-between gap-2">
@@ -143,14 +142,14 @@ export function DatasetPanel({
                     <FileSpreadsheet className="h-3.5 w-3.5 shrink-0 text-[var(--chem)]" />
                     <span
                       title={ds.dataset_id}
-                      className="truncate font-mono text-xs font-medium text-[var(--text-primary)]"
+                      className="truncate font-mono text-xs font-semibold text-[var(--text-primary)]"
                     >
                       {ds.dataset_id}
                     </span>
                   </div>
                   <span
                     className={cn(
-                      "shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium",
+                      "shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium",
                       meta.style,
                     )}
                   >
@@ -158,7 +157,7 @@ export function DatasetPanel({
                   </span>
                 </div>
 
-                <div className="mt-1.5 flex items-center gap-2 text-[11px] text-[var(--text-muted)]">
+                <div className="tabular-nums mt-1.5 flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
                   <span>{ds.row_count} 行</span>
                   <span>·</span>
                   <span>{ds.columns.length} 列</span>
@@ -166,17 +165,17 @@ export function DatasetPanel({
                   <span>{formatBytes(ds.size_bytes)}</span>
                 </div>
 
-                <div className="mt-1.5 flex flex-wrap gap-1">
+                <div className="mt-2 flex flex-wrap gap-1">
                   {ds.columns.slice(0, 5).map((col) => (
                     <span
                       key={col}
-                      className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.25 font-mono text-[10px] text-[var(--text-secondary)]"
+                      className="rounded-md bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-secondary)]"
                     >
                       {col}
                     </span>
                   ))}
                   {ds.columns.length > 5 && (
-                    <span className="text-[10px] text-[var(--text-muted)]">
+                    <span className="self-center text-[10px] text-[var(--text-muted)]">
                       +{ds.columns.length - 5}
                     </span>
                   )}
@@ -189,10 +188,10 @@ export function DatasetPanel({
                       onSelectForChat(attached ? null : ds.dataset_id)
                     }
                     className={cn(
-                      "inline-flex flex-1 items-center justify-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition",
+                      "inline-flex h-7 flex-1 items-center justify-center gap-1 rounded-lg px-2 text-[11px] font-medium transition active:scale-[0.98]",
                       attached
-                        ? "border-emerald-600 bg-emerald-600 text-white hover:bg-emerald-700"
-                        : "border-[var(--border-default)] bg-[var(--bg-canvas)] text-[var(--text-primary)] hover:border-[var(--border-strong)]",
+                        ? "bg-[var(--chem)] text-white hover:opacity-95"
+                        : "bg-[var(--bg-subtle)] text-[var(--text-primary)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent)]",
                     )}
                   >
                     {attached ? (
@@ -212,7 +211,7 @@ export function DatasetPanel({
                     type="button"
                     title="在右侧预览数据表"
                     onClick={() => onPreviewDataset(ds.dataset_id)}
-                    className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2 text-[11px] text-[var(--text-secondary)] transition hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                    className="inline-flex h-7 items-center gap-1 rounded-lg bg-[var(--bg-subtle)] px-2.5 text-[11px] font-medium text-[var(--text-secondary)] transition active:scale-95 hover:text-[var(--accent)]"
                   >
                     <Eye className="h-3 w-3" />
                     预览
@@ -222,7 +221,7 @@ export function DatasetPanel({
                     href={api.datasetDownloadUrl(ds.dataset_id)}
                     download={`${ds.dataset_id}.csv`}
                     title="下载 CSV"
-                    className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[var(--border-default)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--bg-subtle)] text-[var(--text-secondary)] transition active:scale-95 hover:text-[var(--text-primary)]"
                   >
                     <Download className="h-3 w-3" />
                   </a>

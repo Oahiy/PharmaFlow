@@ -12,10 +12,10 @@ interface EvidenceForestPlotProps {
 }
 
 const DRUG_PALETTE = [
-  { fill: "#4f46e5", stroke: "#4338ca", badge: "bg-indigo-500" },
-  { fill: "#059669", stroke: "#047857", badge: "bg-emerald-500" },
-  { fill: "#d97706", stroke: "#b45309", badge: "bg-amber-500" },
-  { fill: "#7c3aed", stroke: "#6d28d9", badge: "bg-violet-500" },
+  { fill: "#0071E3", stroke: "#0071E3", badge: "bg-[#0071E3]" },
+  { fill: "#28CD41", stroke: "#248A3D", badge: "bg-[#28CD41]" },
+  { fill: "#FF9F0A", stroke: "#C93400", badge: "bg-[#FF9F0A]" },
+  { fill: "#AF52DE", stroke: "#8944AB", badge: "bg-[#AF52DE]" },
 ];
 
 export function EvidenceForestPlot({
@@ -28,18 +28,18 @@ export function EvidenceForestPlot({
   }
 
   return (
-    <div className="rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)]/60 p-3">
-      <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+    <div className="apple-card rounded-2xl p-3.5">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div>
           <div className="text-xs font-semibold text-[var(--text-primary)]">
             发生率与 Wilson 95% 置信区间森林图
           </div>
-          <div className="text-[10px] text-[var(--text-muted)]">
-            点击任意数据行展开原文逐字引句核验；虚线表示超出查询口径
+          <div className="mt-0.5 text-[10px] text-[var(--text-muted)]">
+            点击数据行展开原文逐字引句核验；虚线代表超出查询口径
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 text-[10px] text-[var(--text-secondary)]">
+        <div className="flex flex-wrap items-center gap-2.5 text-[10px] text-[var(--text-secondary)]">
           {model.drugs.map((drug, idx) => {
             const color = DRUG_PALETTE[idx % DRUG_PALETTE.length];
             return (
@@ -49,15 +49,15 @@ export function EvidenceForestPlot({
               </span>
             );
           })}
-          <span className="inline-flex items-center gap-1 text-rose-600 dark:text-rose-400">
-            <span className="h-2 w-2 rounded-full bg-rose-500" />
+          <span className="inline-flex items-center gap-1 text-[var(--danger)]">
+            <span className="h-2 w-2 rounded-full bg-[#FF3B30]" />
             区间冲突
           </span>
         </div>
       </div>
 
       {/* Axis ticks header */}
-      <div className="mb-1 grid grid-cols-[minmax(0,1.25fr)_minmax(0,1.4fr)_56px] items-center gap-2 px-1.5 text-[10px] text-[var(--text-muted)]">
+      <div className="tabular-nums mb-1 grid grid-cols-[minmax(0,1.25fr)_minmax(0,1.4fr)_56px] items-center gap-2 px-1.5 text-[10px] text-[var(--text-muted)]">
         <span>药物 / 来源 / 口径</span>
         <div className="relative h-4">
           {model.ticks.map((tick) => {
@@ -81,7 +81,7 @@ export function EvidenceForestPlot({
           const { record } = row;
           const active = selectedRecordId === record.evidence_id;
           const palette = row.hasConflict
-            ? { fill: "#e11d48", stroke: "#be123c" }
+            ? { fill: "#FF3B30", stroke: "#D70015" }
             : DRUG_PALETTE[row.drugIndex % DRUG_PALETTE.length];
           const xDot = Math.min(
             100,
@@ -113,17 +113,17 @@ export function EvidenceForestPlot({
                   : ""
               }`}
               className={cn(
-                "grid w-full grid-cols-[minmax(0,1.25fr)_minmax(0,1.4fr)_56px] items-center gap-2 rounded-lg border px-1.5 py-1.5 text-left transition",
+                "grid w-full grid-cols-[minmax(0,1.25fr)_minmax(0,1.4fr)_56px] items-center gap-2 rounded-xl border px-2 py-1.5 text-left transition",
                 active
-                  ? "border-indigo-500/50 bg-[var(--accent-soft)]"
+                  ? "border-[var(--accent)]/45 bg-[var(--accent-soft)]"
                   : row.hasConflict
-                    ? "border-rose-500/30 bg-[var(--danger-soft)]/60 hover:border-rose-500/50"
-                    : "border-transparent hover:border-[var(--border-default)] hover:bg-[var(--bg-surface)]",
+                    ? "border-[var(--danger-vivid)]/25 bg-[var(--danger-soft)] hover:border-[var(--danger-vivid)]/50"
+                    : "border-transparent hover:bg-[var(--bg-subtle)]",
               )}
             >
               <div className="min-w-0">
                 <div className="flex items-center gap-1 truncate text-[11px] font-medium text-[var(--text-primary)]">
-                  <span className="font-mono text-[10px] text-[var(--text-muted)]">
+                  <span className="tabular-nums font-mono text-[10px] text-[var(--text-muted)]">
                     #{row.rowNumber}
                   </span>
                   <span className="truncate">{record.drug}</span>
@@ -156,7 +156,7 @@ export function EvidenceForestPlot({
                         y2={22}
                         stroke="currentColor"
                         strokeWidth={0.4}
-                        className="text-[var(--border-strong)] opacity-50"
+                        className="text-[var(--border-strong)] opacity-55"
                       />
                     );
                   })}
@@ -171,7 +171,7 @@ export function EvidenceForestPlot({
                         stroke={palette.stroke}
                         strokeWidth={2}
                         strokeDasharray={row.inScope ? undefined : "2.5 1.5"}
-                        opacity={row.inScope ? 0.9 : 0.45}
+                        opacity={row.inScope ? 0.92 : 0.45}
                       />
                       <line
                         x1={xLow}
@@ -180,7 +180,7 @@ export function EvidenceForestPlot({
                         y2={16}
                         stroke={palette.stroke}
                         strokeWidth={1.2}
-                        opacity={row.inScope ? 0.9 : 0.45}
+                        opacity={row.inScope ? 0.92 : 0.45}
                       />
                       <line
                         x1={xHigh}
@@ -189,12 +189,11 @@ export function EvidenceForestPlot({
                         y2={16}
                         stroke={palette.stroke}
                         strokeWidth={1.2}
-                        opacity={row.inScope ? 0.9 : 0.45}
+                        opacity={row.inScope ? 0.92 : 0.45}
                       />
                     </>
                   )}
                 </svg>
-                {/* Crisp circular point estimate outside stretched SVG viewBox */}
                 <span
                   style={{
                     left: `${xDot}%`,
@@ -207,7 +206,7 @@ export function EvidenceForestPlot({
                 />
               </div>
 
-              <div className="text-right font-mono text-[11px] font-semibold text-[var(--text-primary)]">
+              <div className="tabular-nums text-right font-mono text-[11px] font-semibold text-[var(--text-primary)]">
                 {row.ratePercent.toFixed(1)}%
               </div>
             </button>

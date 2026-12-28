@@ -62,24 +62,24 @@ function ToolRow({
     tool.toolName === "load_skill" || tool.toolName === "read_skill_file";
 
   return (
-    <div className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] text-xs">
+    <div className="overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] text-xs">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left hover:bg-[var(--bg-subtle)]/70"
+        className="flex w-full items-center justify-between gap-2 px-3 py-1.75 text-left transition hover:bg-[var(--bg-subtle)]/70"
       >
         <div className="flex min-w-0 items-center gap-1.5">
           {tool.status === "running" ? (
             <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--accent)]" />
           ) : tool.status === "success" ? (
-            <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+            <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[var(--chem-vivid)]" />
           ) : (
-            <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-rose-600 dark:text-rose-400" />
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[var(--danger-vivid)]" />
           )}
           {py !== null ? (
-            <Code2 className="h-3.5 w-3.5 shrink-0 text-indigo-500" />
+            <Code2 className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
           ) : isSkill ? (
-            <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+            <Sparkles className="h-3.5 w-3.5 shrink-0 text-[var(--warn-vivid)]" />
           ) : (
             <Wrench className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
           )}
@@ -87,7 +87,7 @@ function ToolRow({
             {tool.toolName}
           </span>
           {tool.files && tool.files.length > 0 && (
-            <span className="rounded bg-emerald-500/12 px-1.5 py-0.25 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
+            <span className="rounded-full bg-[var(--chem-soft)] px-2 py-0.25 text-[10px] font-medium text-[var(--chem)]">
               {tool.files.length} 张图表
             </span>
           )}
@@ -100,13 +100,13 @@ function ToolRow({
       </button>
 
       {open && (
-        <div className="space-y-2 border-t border-[var(--border-default)] bg-[var(--bg-canvas)]/60 p-2.5">
+        <div className="space-y-2 border-t border-[var(--border-default)] bg-[var(--bg-canvas)]/65 p-2.5">
           {tool.rawArgs !== undefined ? (
             <div>
-              <div className="mb-1 text-[10px] font-medium text-rose-600">
+              <div className="mb-1 text-[10px] font-medium text-[var(--danger)]">
                 无法解析的参数
               </div>
-              <pre className="overflow-x-auto rounded bg-[var(--bg-subtle)] p-2 font-mono text-[11px]">
+              <pre className="overflow-x-auto rounded-lg bg-[var(--bg-subtle)] p-2 font-mono text-[11px]">
                 {String(tool.rawArgs)}
               </pre>
             </div>
@@ -118,19 +118,19 @@ function ToolRow({
                   {py.datasetIds.map((id) => (
                     <span
                       key={id}
-                      className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[var(--text-primary)]"
+                      className="rounded-md bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[var(--text-primary)]"
                     >
                       {id}
                     </span>
                   ))}
                 </div>
               )}
-              <pre className="max-h-56 overflow-auto rounded-md border border-[var(--border-default)] bg-[var(--bg-subtle)] p-2 font-mono text-[11px] leading-relaxed text-[var(--text-primary)]">
+              <pre className="max-h-56 overflow-auto rounded-lg border border-[var(--border-default)] bg-[var(--bg-subtle)] p-2.5 font-mono text-[11px] leading-relaxed text-[var(--text-primary)]">
                 {py.code}
               </pre>
             </div>
           ) : tool.args ? (
-            <pre className="max-h-40 overflow-auto rounded-md bg-[var(--bg-subtle)] p-2 font-mono text-[11px] text-[var(--text-secondary)]">
+            <pre className="max-h-40 overflow-auto rounded-lg bg-[var(--bg-subtle)] p-2.5 font-mono text-[11px] text-[var(--text-secondary)]">
               {JSON.stringify(tool.args, null, 2)}
             </pre>
           ) : null}
@@ -138,9 +138,9 @@ function ToolRow({
           {tool.output !== undefined && (
             <pre
               className={cn(
-                "max-h-44 overflow-auto rounded-md p-2 font-mono text-[11px] whitespace-pre-wrap break-all",
+                "max-h-44 overflow-auto whitespace-pre-wrap break-all rounded-lg p-2.5 font-mono text-[11px]",
                 tool.status === "error"
-                  ? "border border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300"
+                  ? "border border-[var(--danger-vivid)]/25 bg-[var(--danger-soft)] text-[var(--danger)]"
                   : "bg-[var(--bg-subtle)] text-[var(--text-secondary)]",
               )}
             >
@@ -155,14 +155,14 @@ function ToolRow({
               {tool.files.map((file) => (
                 <figure
                   key={file.artifact_id}
-                  className="overflow-hidden rounded-lg border border-[var(--border-default)] bg-white p-1.5"
+                  className="overflow-hidden rounded-xl border border-[var(--border-default)] bg-white p-2"
                 >
                   <img
                     src={api.artifactUrl(threadId, file.artifact_id)}
                     alt={file.filename}
                     className="max-h-56 w-full object-contain"
                   />
-                  <figcaption className="mt-1 truncate px-1 text-[10px] text-slate-500">
+                  <figcaption className="mt-1 truncate px-1 font-mono text-[10px] text-[#515154]">
                     {file.filename}
                   </figcaption>
                 </figure>
@@ -184,23 +184,23 @@ function BranchCard({
 }) {
   const isLit = branch.kind === "lit";
   return (
-    <div className="rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)]/70 p-2.5">
+    <div className="rounded-2xl border border-[var(--border-default)] bg-[var(--bg-canvas)]/75 p-3">
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-1.5">
           {isLit ? (
-            <BookOpen className="h-3.5 w-3.5 shrink-0 text-indigo-600 dark:text-indigo-400" />
+            <BookOpen className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
           ) : (
-            <FlaskConical className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+            <FlaskConical className="h-3.5 w-3.5 shrink-0 text-[var(--chem)]" />
           )}
           <span className="font-mono text-xs font-semibold text-[var(--text-primary)]">
             {branch.subtaskId}
           </span>
           <span
             className={cn(
-              "rounded-full px-1.5 py-0.25 text-[10px] font-medium",
+              "rounded-full px-2 py-0.25 text-[10px] font-medium",
               isLit
-                ? "bg-indigo-500/12 text-indigo-700 dark:text-indigo-300"
-                : "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300",
+                ? "bg-[var(--accent-soft)] text-[var(--accent)]"
+                : "bg-[var(--chem-soft)] text-[var(--chem)]",
             )}
           >
             {isLit ? "LitResearcher" : "MolAnalyst"}
@@ -212,23 +212,23 @@ function BranchCard({
             <Loader2 className="h-3 w-3 animate-spin text-[var(--accent)]" />
           )}
           {branch.status === "done" && (
-            <CheckCircle2 className="h-3 w-3 text-emerald-600" />
+            <CheckCircle2 className="h-3 w-3 text-[var(--chem-vivid)]" />
           )}
           {branch.status === "awaiting_approval" && (
-            <AlertTriangle className="h-3 w-3 text-amber-500" />
+            <AlertTriangle className="h-3 w-3 text-[var(--warn-vivid)]" />
           )}
           <span>{branch.activeNode}</span>
         </span>
       </div>
 
       {branch.goal !== null && (
-        <p className="mt-1 text-[11px] text-[var(--text-secondary)]">
+        <p className="mt-1.5 text-[11.5px] leading-relaxed text-[var(--text-secondary)]">
           {branch.goal}
         </p>
       )}
 
       {branch.tools.length > 0 && (
-        <div className="mt-2 space-y-1.5">
+        <div className="mt-2.5 space-y-1.5">
           {branch.tools.map((tool) => (
             <ToolRow key={tool.toolCallId} threadId={threadId} tool={tool} />
           ))}
@@ -254,30 +254,30 @@ export function AgentTimeline({
           ? "已中止当前运行"
           : liveRun.phase === "error"
             ? "执行出错"
-            : "多智能体执行完成";
+            : "多智能体协同执行完成";
 
   return (
-    <div className="rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] shadow-xs">
+    <div className="apple-card overflow-hidden rounded-2xl">
       <button
         type="button"
         onClick={() => setExpanded((v) => !v)}
-        className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left"
+        className="flex w-full items-center justify-between gap-2 px-4 py-2.75 text-left transition hover:bg-[var(--bg-subtle)]/55"
       >
         <div className="flex min-w-0 items-center gap-2">
           {liveRun.phase === "running" ? (
             <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[var(--accent)]" />
           ) : liveRun.phase === "awaiting_approval" ? (
-            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-500" />
+            <AlertTriangle className="h-4 w-4 shrink-0 text-[var(--warn-vivid)]" />
           ) : liveRun.phase === "error" ? (
-            <ShieldAlert className="h-4 w-4 shrink-0 text-rose-500" />
+            <ShieldAlert className="h-4 w-4 shrink-0 text-[var(--danger-vivid)]" />
           ) : (
-            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-500" />
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-[var(--chem-vivid)]" />
           )}
-          <span className="truncate text-xs font-semibold text-[var(--text-primary)]">
+          <span className="truncate text-[12.5px] font-semibold text-[var(--text-primary)]">
             {phaseLabel}
           </span>
           {liveRun.branchOrder.length > 1 && (
-            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-indigo-500/10 px-2 py-0.5 text-[10px] font-medium text-indigo-700 dark:text-indigo-300">
+            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[10px] font-medium text-[var(--accent)]">
               <GitBranch className="h-2.5 w-2.5" />
               {liveRun.branchOrder.length} 路并行
             </span>
@@ -291,11 +291,11 @@ export function AgentTimeline({
       </button>
 
       {expanded && (
-        <div className="space-y-2.5 border-t border-[var(--border-default)] px-3.5 py-3">
+        <div className="space-y-2.5 border-t border-[var(--border-default)] px-4 py-3">
           {liveRun.plan?.recalled_template && (
-            <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-emerald-500/25 bg-[var(--chem-soft)] px-2.5 py-1.5 text-[11px] text-emerald-800 dark:text-emerald-200">
+            <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-[var(--chem-vivid)]/25 bg-[var(--chem-soft)] px-3 py-2 text-[11px] text-[var(--chem)]">
               <BookmarkCheck className="h-3.5 w-3.5 shrink-0" />
-              <span>
+              <span className="tabular-nums">
                 已召回靶点记忆模板{" "}
                 <strong className="font-mono">
                   {liveRun.plan.recalled_template.target}
@@ -336,8 +336,8 @@ export function AgentTimeline({
               className={cn(
                 "rounded-xl border px-3 py-2 text-xs",
                 critic.passed
-                  ? "border-emerald-500/25 bg-[var(--chem-soft)] text-emerald-800 dark:text-emerald-200"
-                  : "border-amber-500/35 bg-[var(--warn-soft)] text-amber-900 dark:text-amber-200",
+                  ? "border-[var(--chem-vivid)]/25 bg-[var(--chem-soft)] text-[var(--chem)]"
+                  : "border-[var(--warn-vivid)]/35 bg-[var(--warn-soft)] text-[var(--warn)]",
               )}
             >
               <div className="flex items-center gap-1.5 font-medium">
@@ -359,7 +359,7 @@ export function AgentTimeline({
                 </span>
               </div>
               {critic.issues.length > 0 && (
-                <ul className="mt-1.5 list-disc space-y-0.5 pl-5 text-[11px]">
+                <ul className="mt-1.5 list-disc space-y-0.5 pl-5 text-[11px] text-[var(--text-secondary)]">
                   {critic.issues.map((issue, i) => (
                     <li key={`${issue.subtask_id}-${i}`}>{issue.detail}</li>
                   ))}
@@ -369,7 +369,7 @@ export function AgentTimeline({
           ))}
 
           {liveRun.phase === "awaiting_approval" && (
-            <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-[var(--warn-soft)] px-3 py-2 text-xs text-amber-900 dark:text-amber-200">
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--warn-vivid)]/35 bg-[var(--warn-soft)] px-3 py-2 text-xs text-[var(--text-primary)]">
               <span>
                 工作流已在 <code>approve_analogs</code> 节点挂起，等待确认或编辑类似物 SMILES。
               </span>
@@ -377,7 +377,7 @@ export function AgentTimeline({
                 <button
                   type="button"
                   onClick={onOpenApproval}
-                  className="shrink-0 rounded-lg bg-amber-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-amber-700"
+                  className="shrink-0 rounded-full bg-[var(--warn-vivid)] px-3 py-1 text-[11px] font-semibold text-white transition hover:opacity-95 active:scale-95"
                 >
                   前往审批台
                 </button>
@@ -386,7 +386,7 @@ export function AgentTimeline({
           )}
 
           {liveRun.errorDetail !== null && (
-            <div className="rounded-xl border border-rose-500/35 bg-[var(--danger-soft)] px-3 py-2 text-xs text-rose-800 dark:text-rose-200">
+            <div className="rounded-xl border border-[var(--danger-vivid)]/25 bg-[var(--danger-soft)] px-3 py-2 text-xs text-[var(--danger)]">
               {liveRun.errorDetail}
             </div>
           )}

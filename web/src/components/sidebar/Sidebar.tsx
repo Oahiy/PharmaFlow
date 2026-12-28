@@ -87,43 +87,66 @@ export function Sidebar({
   ];
 
   return (
-    <aside className="flex h-full flex-col border-r border-[var(--border-default)] bg-[var(--bg-surface)]">
-      <div className="p-3 pb-2">
+    <aside className="apple-sidebar flex h-full flex-col">
+      <div className="px-3 pb-2 pt-3">
         <button
           type="button"
           disabled={creatingThread}
           onClick={() => void onCreateThread()}
-          className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--accent)] px-3 text-xs font-medium text-white shadow-xs transition hover:bg-[var(--accent-hover)] disabled:opacity-60"
+          title="新建分析会话 (⌘/Ctrl+Shift+O)"
+          className="inline-flex h-9 w-full items-center justify-between rounded-xl bg-[var(--accent)] px-3 text-xs font-medium text-white shadow-[0_1px_2px_rgba(0,113,227,0.28)] transition hover:bg-[var(--accent-hover)] active:scale-[0.985] disabled:opacity-60"
         >
-          <Plus className="h-4 w-4" />
-          {creatingThread ? "正在创建..." : "新建分析会话"}
+          <span className="inline-flex items-center gap-1.5">
+            <Plus className="h-4 w-4 stroke-[2.2]" />
+            <span>{creatingThread ? "正在创建..." : "新建分析会话"}</span>
+          </span>
+          <kbd className="rounded-md bg-white/18 px-1.5 py-0.5 font-sans text-[10px] font-medium tracking-wide text-white/90">
+            ⌘⇧O
+          </kbd>
         </button>
       </div>
 
-      <div className="grid grid-cols-3 gap-1 border-b border-[var(--border-default)] px-3 pb-2">
-        {tabs.map((tab) => {
-          const Icon = tab.icon;
-          const active = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => onTabChange(tab.id)}
-              className={cn(
-                "flex items-center justify-center gap-1 rounded-lg py-1.5 text-xs font-medium transition",
-                active
-                  ? "bg-[var(--accent-soft)] text-[var(--accent)]"
-                  : "text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]",
-              )}
-            >
-              <Icon className="h-3.5 w-3.5" />
-              <span>{tab.label}</span>
-              <span className="rounded-full bg-[var(--bg-surface)]/80 px-1.5 text-[10px] text-[var(--text-muted)]">
-                {tab.count}
-              </span>
-            </button>
-          );
-        })}
+      {/* macOS / iOS Segmented Control */}
+      <div className="px-3 pb-2">
+        <div className="apple-segmented grid grid-cols-3 gap-0.5">
+          {tabs.map((tab) => {
+            const Icon = tab.icon;
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => onTabChange(tab.id)}
+                className={cn(
+                  "flex items-center justify-center gap-1 rounded-[8px] py-1.5 text-[11.5px] font-medium transition-all",
+                  active
+                    ? "apple-segmented-active"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]",
+                )}
+              >
+                <Icon
+                  className={cn(
+                    "h-3.5 w-3.5 shrink-0",
+                    active && "text-[var(--accent)]",
+                  )}
+                />
+                <span>{tab.label}</span>
+                {tab.count > 0 && (
+                  <span
+                    className={cn(
+                      "tabular-nums text-[10px]",
+                      active
+                        ? "text-[var(--text-muted)]"
+                        : "text-[var(--text-muted)]/85",
+                    )}
+                  >
+                    {tab.count}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       <div className="min-h-0 flex-1 overflow-hidden">
