@@ -32,6 +32,8 @@ from .context import (
 )
 from .evidence.comparability import assess
 from .evidence.extraction import (
+    discover_trials,
+    enrich_records,
     extract_batch,
     extract_pubmed_documents,
     merge_pubmed_chunks,
@@ -84,6 +86,14 @@ AE_REPLAY_GUIDANCE = (
     "lit-mcp 当前使用录制回放。AE 核查和补检分配本地 search_evidence 定位论文。"
     "需要登记结果时分配 get_trial_adverse_events，由已知试验登记表提供 NCT。"
     "只有用户要求原样提交完整外部检索式时，AE 子任务才分配或调用 search_pubmed 或 search_trials。"
+)
+AE_LIVE_GUIDANCE = (
+    "lit-mcp 当前处于 live 在线模式。本地证据库（search_evidence）仅包含本地已建索引语料"
+    "（默认内置 KRAS G12C 语料）。核查本地未收录的药物、靶点或搜索无命中时，"
+    "直接分配并调用在线工具：用 search_pubmed 检索论文摘要，"
+    "known_trials 为空且查询限定了分期或适应证时，即使已知 NCT 号也应调用 search_trials 或 search_pubmed "
+    "核实试验名称、分期和适应证；再调用 get_trial_adverse_events 核查登记表、调用 get_label_section 核查说明书。"
+    "控制调用次数、避免重复请求，并预留最后一步输出完整结论正文。"
 )
 
 PLANNER_PROMPT = (
@@ -215,14 +225,22 @@ REPORTER_PROMPT = (
     "用户指定条目数时，只列请求的条目。总命中数和实际返回数各写一行，例如“本次返回 N 条”。"
     "用户要求每条输入只列一行时，把标识和结果或解析错误写在同一行。"
     "输入标识在整份答复中只出现一次，包括无效输入。逐行结果写完即结束。"
+    "禁止在答复中提及 react_summary、history_summary、worker_results、ae_comparison 或“本子任务”等内部字段与分工术语。"
 )
 AE_REPORTER_PROMPT = (
     "程序会附上不良事件对比表和核查结果。"
+    "ae_comparison.records 是程序从原始工具结果核实后的权威记录："
+    "所有发生率、分子/分母及来源有无数据均以 ae_comparison.records 为准；"
+    "若 worker_results 文字与 ae_comparison.records 冲突（例如 worker 漏报某来源事件，但 ae_comparison.records 中已存在该来源记录），"
+    "必须采信 ae_comparison.records，严禁宣称该来源未报告或无匹配。"
+    "禁止根据百分比与样本量自行反推或估算原文未给出的分子人数。"
     "正文说明哪些数据可以比较、哪些差异来自口径、还缺什么证据，以及冲突可能的原因。"
     "仅对 gaps 中的项目报告同口径证据缺口。incomplete_trial_tables 表示登记表截断，覆盖仍待核实。"
     "正文用简短段落聚焦本轮查询指标。所有表格和逐行数据由程序附加。"
     "发生率以核查记录为准，每个数字都附上出处。按事件术语分开说明，各行患者可能重叠。"
     "跨试验并列说明各自结果和口径，不推断药物间的相对风险。"
+    "仅当严重程度、归因和分母定义确实相同时才称“口径一致”；"
+    "若定义不同（如登记表“非严重”与说明书“任意级别”）但数值接近，应表述为“数值接近但归类口径不同”。"
 )
 
 
@@ -248,8 +266,7 @@ def worker_system_prompt(
     if kind == "lit" and adverse_events:
         if skill_instructions is None:
             prompt += AE_LIT_PROMPT
-        if _lit_replays(tools):
-            prompt += AE_REPLAY_GUIDANCE
+        prompt += AE_REPLAY_GUIDANCE if _lit_replays(tools) else AE_LIVE_GUIDANCE
     prompt += WORKER_COMMON
     if skill_instructions is not None:
         prompt += f"\n\n{skill_instructions}"
@@ -284,9 +301,8 @@ def tool_catalog(tools: list[BaseTool]) -> ToolCatalog:
 
 
 def planner_system_prompt(catalog: ToolCatalog) -> str:
-    prompt = PLANNER_PROMPT
-    if _lit_replays(catalog["lit"]):
-        prompt = f"{prompt}\n\n{AE_REPLAY_GUIDANCE}"
+    guidance = AE_REPLAY_GUIDANCE if _lit_replays(catalog["lit"]) else AE_LIVE_GUIDANCE
+    prompt = f"{PLANNER_PROMPT}\n\n{guidance}"
     return f"{prompt}\n\n" + data_block(
         "available_tools",
         {kind: list(available) for kind, available in catalog.items()},
@@ -314,7 +330,9 @@ def _feedback_message(feedback: list[CriticIssue]) -> HumanMessage | None:
         return None
     parts = ["根据 Critic 的反馈修订本轮子任务结论，继续遵守本轮原始请求。"]
     if any(issue.kind == "missing_result" for issue in feedback):
-        parts.append("补充缺失的结论。")
+        parts.append(
+            "补充缺失的结论；若已有足够工具结果，直接输出完整结论正文，不再重复调用工具。"
+        )
     if any(issue.kind == "unverified_ids" for issue in feedback):
         parts.append("核实或删除下列未在工具结果中出现的 ID。")
     entries: list[JsonValue] = []
@@ -839,6 +857,8 @@ def build_multi_graph(
         if len(results) < 2:
             return critic(state)
 
+        all_messages = [message for result in results for message in result.messages]
+        dynamic_trials = discover_trials(all_messages, query)
         documents = merge_pubmed_chunks(
             chunk for result in results for chunk in pubmed_chunks(result.messages)
         )
@@ -846,18 +866,34 @@ def build_multi_graph(
             digest for batch in _evidence_batches(state) for digest in batch.documents
         }
         added = await extract_pubmed_documents(
-            documents, query, extraction_model, config, seen=seen
+            documents,
+            query,
+            extraction_model,
+            config,
+            seen=seen,
+            dynamic_trials=dynamic_trials,
         )
-        if len(added.documents) == len(seen):
+        existing = unique_evidence(
+            record for batch in _evidence_batches(state) for record in batch.records
+        )
+        enriched = enrich_records(existing, dynamic_trials)
+        if len(added.documents) == len(seen) and not enriched:
             return critic(state)
 
         previous = state.get("ae_joined_extraction")
+        records = [*added.records, *enriched]
+        discarded = list(added.discarded)
         if previous is not None:
-            added.records = unique_evidence([*previous.records, *added.records])
-            added.discarded = [*previous.discarded, *added.discarded]
+            records = [*previous.records, *records]
+            discarded = [*previous.discarded, *discarded]
+        joined = EvidenceBatch(
+            records=unique_evidence(records),
+            discarded=discarded,
+            documents=added.documents,
+        )
         return {
-            "ae_joined_extraction": added,
-            **critic({**state, "ae_joined_extraction": added}),
+            "ae_joined_extraction": joined,
+            **critic({**state, "ae_joined_extraction": joined}),
         }
 
     async def reporter(state: MultiState, config: RunnableConfig) -> dict:

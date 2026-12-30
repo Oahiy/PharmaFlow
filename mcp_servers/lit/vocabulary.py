@@ -1,6 +1,7 @@
 """Drug aliases, dosing schedules and AE term spelling shared by retrieval and extraction."""
 
 import re
+from collections.abc import Iterable
 
 ALIAS_GROUPS = (
     ("sotorasib", "AMG 510", "LUMAKRAS"),
@@ -49,13 +50,30 @@ _CHECKPOINT_SPELLING = re.compile(r"\b(?:" + "|".join(_CHECKPOINT_SPELLINGS) + "
 _AE_CHANGE = re.compile(r"^(increased|decreased) (.+)$")
 
 
-def drugs_in(text: str) -> set[str]:
-    """Return the canonical names of known drugs mentioned in text."""
-    return {
+def _candidate_pattern(name: str) -> re.Pattern[str] | None:
+    if re.fullmatch(r"[a-zA-Z0-9\s‐‑-]+", name):
+        parts = re.findall(r"[a-zA-Z]+|[0-9]+", name)
+        if not parts:
+            return None
+        return re.compile(r"\b" + r"[\s‐‑-]*".join(parts) + r"\b", re.IGNORECASE)
+    return re.compile(rf"(?<!\w){re.escape(name)}(?!\w)", re.IGNORECASE)
+
+
+def drugs_in(text: str, candidates: Iterable[str] = ()) -> set[str]:
+    """Return canonical names of known or candidate drugs mentioned in text."""
+    found = {
         group[0][0]
         for group in ALIAS_PATTERNS
         if any(pattern.search(text) for _, pattern in group)
     }
+    for candidate in candidates:
+        name = canonical_drug(candidate)
+        if not name or name in found:
+            continue
+        pattern = _candidate_pattern(name)
+        if pattern is not None and pattern.search(text):
+            found.add(name)
+    return found
 
 
 def canonical_drug(name: str) -> str:

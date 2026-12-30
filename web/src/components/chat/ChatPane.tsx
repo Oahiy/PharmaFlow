@@ -290,7 +290,7 @@ export function ChatPane({
                   PharmaFlow 早期研发智能工作台
                 </h1>
                 <p className="mx-auto mt-2 max-w-lg text-[13px] leading-relaxed text-[var(--text-secondary)]">
-                  面向 KRAS G12C 靶点研发，将多源临床安全性口径核查、RDKit 类药性筛选与隔离沙盒绘图、以及人工审批下的分子改造整合于同一科研画布。
+                  面向药物早期研发，将多源临床安全性口径核查、RDKit 类药性筛选与隔离沙盒绘图、以及人工审批下的分子改造整合于同一科研画布（内置 KRAS G12C 示例，支持任意药物在线检索与自有分子库导入）。
                 </p>
               </div>
 

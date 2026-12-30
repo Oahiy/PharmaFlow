@@ -7,6 +7,7 @@ from agent.evidence.parsers import (
     parse_trial_evidence,
     trial_table_coverage,
 )
+from agent.evidence.registry import TrialContext
 from eval.conflicts.dataset import load_extraction
 from mcp_servers.lit.models import LabelSectionResult, TrialAdverseEventsResult
 from rag.label_tables import parse_label_tables
@@ -227,3 +228,347 @@ def test_label_grid_expands_spans_and_leaves_flattened_text_intact():
         ("Gastrointestinal", "Gastrointestinal", "Gastrointestinal"),
         ("Diarrhea", "10", "5"),
     )
+
+
+def test_trial_parser_and_coverage_support_arbitrary_drug_and_unknown_trial():
+    result = TrialAdverseEventsResult.model_validate(
+        {
+            "nct_id": "NCT02296125",
+            "category": "all",
+            "term": None,
+            "has_results": True,
+            "adverse_events": {
+                "frequencyThreshold": "5",
+                "timeFrame": None,
+                "description": None,
+                "groups": {
+                    "total_count": 4,
+                    "returned_count": 4,
+                    "results": [
+                        {
+                            "nct_id": "NCT02296125",
+                            "group_id": "EG000",
+                            "title": "EGFR+ Osimertinib",
+                            "dose": "80 mg QD",
+                            "deaths_num_affected": None,
+                            "deaths_num_at_risk": None,
+                            "serious_num_affected": 60,
+                            "serious_num_at_risk": 279,
+                            "other_num_affected": 250,
+                            "other_num_at_risk": 279,
+                        },
+                        {
+                            "nct_id": "NCT02296125",
+                            "group_id": "EG001",
+                            "title": "Osimertinib + Placebo",
+                            "dose": "80 mg QD",
+                            "deaths_num_affected": None,
+                            "deaths_num_at_risk": None,
+                            "serious_num_affected": 10,
+                            "serious_num_at_risk": 50,
+                            "other_num_affected": 40,
+                            "other_num_at_risk": 50,
+                        },
+                        {
+                            "nct_id": "NCT02296125",
+                            "group_id": "EG002",
+                            "title": "Osimertinib + Pemetrexed",
+                            "dose": "80 mg QD",
+                            "deaths_num_affected": None,
+                            "deaths_num_at_risk": None,
+                            "serious_num_affected": 80,
+                            "serious_num_at_risk": 276,
+                            "other_num_affected": 260,
+                            "other_num_at_risk": 276,
+                        },
+                        {
+                            "nct_id": "NCT02296125",
+                            "group_id": "EG003",
+                            "title": "Gefitinib",
+                            "dose": "250 mg QD",
+                            "deaths_num_affected": None,
+                            "deaths_num_at_risk": None,
+                            "serious_num_affected": 70,
+                            "serious_num_at_risk": 277,
+                            "other_num_affected": 250,
+                            "other_num_at_risk": 277,
+                        },
+                    ],
+                },
+                "serious": {
+                    "total_count": 120,
+                    "matched_count": 120,
+                    "returned_count": 50,
+                    "results": [
+                        {
+                            "nct_id": "NCT02296125",
+                            "term": "Pneumonitis",
+                            "organ_system": "Respiratory",
+                            "source_vocabulary": "MedDRA",
+                            "assessment_type": "SYSTEMATIC_ASSESSMENT",
+                            "stats": {
+                                "total_count": 4,
+                                "returned_count": 4,
+                                "results": [
+                                    {
+                                        "group_id": "EG000",
+                                        "num_affected": 6,
+                                        "num_at_risk": 279,
+                                        "num_events": 6,
+                                    },
+                                    {
+                                        "group_id": "EG001",
+                                        "num_affected": 1,
+                                        "num_at_risk": 50,
+                                        "num_events": 1,
+                                    },
+                                    {
+                                        "group_id": "EG002",
+                                        "num_affected": 9,
+                                        "num_at_risk": 276,
+                                        "num_events": 9,
+                                    },
+                                    {
+                                        "group_id": "EG003",
+                                        "num_affected": 5,
+                                        "num_at_risk": 277,
+                                        "num_events": 5,
+                                    },
+                                ],
+                            },
+                        }
+                    ],
+                },
+                "other": {
+                    "total_count": 30,
+                    "matched_count": 30,
+                    "returned_count": 30,
+                    "results": [],
+                },
+            },
+        }
+    )
+    query = AEQuery(
+        drugs=["osimertinib"],
+        terms=["pneumonitis"],
+        phase="PHASE3",
+        indication="NSCLC",
+    )
+    records = parse_trial_evidence(result, query)
+    assert [
+        (r.drug, r.arm, r.combination_with, r.affected, r.sample_size) for r in records
+    ] == [
+        ("osimertinib", "EGFR+ Osimertinib", [], 6, 279),
+        ("osimertinib", "Osimertinib + Placebo", [], 1, 50),
+        ("osimertinib", "Osimertinib + Pemetrexed", ["pemetrexed"], 9, 276),
+    ]
+    coverage = list(trial_table_coverage(result, query))
+    assert [
+        (
+            item.nct_id,
+            item.category,
+            item.drugs,
+            item.returned_count,
+            item.matched_count,
+        )
+        for item in coverage
+    ] == [
+        ("NCT02296125", "serious", ["osimertinib"], 50, 120),
+        ("NCT02296125", "other", ["osimertinib"], 30, 30),
+    ]
+
+
+def test_label_parser_matches_openfda_brand_name_and_grade_headers():
+    html = (
+        "<table><caption>Table 3: Adverse Reactions in EGFR-Mutated NSCLC (NCT02296125)</caption>"
+        "<thead>"
+        "<tr><th rowspan='2'>Adverse Reactions*</th>"
+        "<th colspan='2'>TAGRISSO N = 279</th>"
+        "<th colspan='2'>EGFR TKI Comparator N = 277</th></tr>"
+        "<tr><th>All Grades (%)</th><th>Grade ≥3 (%)</th>"
+        "<th>All Grades (%)</th><th>Grade ≥3 (%)</th></tr>"
+        "</thead>"
+        "<tr><td>Diarrhea</td><td>58</td><td>2.2</td><td>57</td><td>2.5</td></tr>"
+        "<tr><td>Rash</td><td>58</td><td>1.1</td><td>78</td><td>7</td></tr>"
+        "</table>"
+    )
+    result = LabelSectionResult.model_validate(
+        {
+            "request": {"drug": "osimertinib", "fields": ["adverse_reactions_table"]},
+            "total_count": 1,
+            "returned_count": 1,
+            "results": [
+                {
+                    "set_id": "tagrisso-set-id",
+                    "effective_time": "20260101",
+                    "brand_names": ["TAGRISSO"],
+                    "sections": {
+                        "total_count": 1,
+                        "returned_count": 1,
+                        "results": [
+                            {
+                                "status": "present",
+                                "field": "adverse_reactions_table",
+                                "set_id": "tagrisso-set-id",
+                                "content": {
+                                    "total_count": 1,
+                                    "returned_count": 1,
+                                    "results": [
+                                        {
+                                            "text": html,
+                                            "original_length": len(html),
+                                            "truncated": False,
+                                        }
+                                    ],
+                                },
+                            }
+                        ],
+                    },
+                }
+            ],
+        }
+    )
+    query = AEQuery(drugs=["osimertinib"], terms=["diarrhea"])
+    records, discarded = parse_label_evidence(result, query)
+    assert discarded == []
+    assert [
+        (r.drug, r.trial_id, r.indication, r.sample_size, r.severity, r.percent)
+        for r in records
+    ] == [
+        ("osimertinib", "NCT02296125", "NSCLC", 279, "any_grade", 58.0),
+        ("osimertinib", "NCT02296125", "NSCLC", 279, "grade_3_or_higher", 2.2),
+    ]
+
+
+def test_label_parser_disambiguates_tagrisso_trials_and_with_combination():
+    blocks = [
+        (
+            "<table><caption>Table 8. Adverse Reactions Occurring in ≥10% of Patients Receiving TAGRISSO in FLAURA</caption>"
+            "<thead><tr><th rowspan='2'>Adverse Reaction</th>"
+            "<th colspan='2'>TAGRISSO (N=279)</th>"
+            "<th colspan='2'>EGFR TKI Comparator (N=277)</th></tr>"
+            "<tr><th>All Grades (%)</th><th>Grade ≥3 (%)</th>"
+            "<th>All Grades (%)</th><th>Grade ≥3 (%)</th></tr></thead>"
+            "<tr><td>Diarrhea</td><td>58</td><td>2.2</td><td>57</td><td>2.5</td></tr></table>"
+        ),
+        (
+            "<table><caption>Table 10. Adverse Reactions in FLAURA2</caption>"
+            "<thead><tr><th rowspan='2'>Adverse Reaction</th>"
+            "<th colspan='2'>TAGRISSO with Pemetrexed and Platinum-based Chemotherapy (N=276)</th>"
+            "<th colspan='2'>TAGRISSO (N=275)</th></tr>"
+            "<tr><th>All Grades (%)</th><th>Grade ≥3 (%)</th>"
+            "<th>All Grades (%)</th><th>Grade ≥3 (%)</th></tr></thead>"
+            "<tr><td>Diarrhea</td><td>43</td><td>2.9</td><td>41</td><td>0.4</td></tr></table>"
+        ),
+        (
+            "<table><caption>Table 12. Adverse Reactions Occurring in ≥10% of Patients Receiving TAGRISSO in AURA3</caption>"
+            "<thead><tr><th rowspan='2'>Adverse Reaction</th>"
+            "<th colspan='2'>TAGRISSO (N=279)</th></tr>"
+            "<tr><th>All Grades (%)</th><th>Grades 3-4 (%)</th></tr></thead>"
+            "<tr><td>Diarrhea</td><td>41</td><td>1.1</td></tr></table>"
+        ),
+        (
+            "<table><caption>Table 14. Adverse Reactions in Pooled Safety Population</caption>"
+            "<thead><tr><th rowspan='2'>Adverse Reaction</th>"
+            "<th colspan='2'>Patients treated with TAGRISSO (N=100)</th></tr>"
+            "<tr><th>All Grades (%)</th><th>Grade ≥3 (%)</th></tr></thead>"
+            "<tr><td>Diarrhea</td><td>40</td><td>1.0</td></tr></table>"
+        ),
+    ]
+    result = LabelSectionResult.model_validate(
+        {
+            "request": {"drug": "osimertinib", "fields": ["adverse_reactions_table"]},
+            "total_count": 1,
+            "returned_count": 1,
+            "results": [
+                {
+                    "set_id": "tagrisso-set-id",
+                    "effective_time": "20260101",
+                    "brand_names": ["TAGRISSO"],
+                    "sections": {
+                        "total_count": 1,
+                        "returned_count": 1,
+                        "results": [
+                            {
+                                "status": "present",
+                                "field": "adverse_reactions_table",
+                                "set_id": "tagrisso-set-id",
+                                "content": {
+                                    "total_count": len(blocks),
+                                    "returned_count": len(blocks),
+                                    "results": [
+                                        {
+                                            "text": html,
+                                            "original_length": len(html),
+                                            "truncated": False,
+                                        }
+                                        for html in blocks
+                                    ],
+                                },
+                            }
+                        ],
+                    },
+                }
+            ],
+        }
+    )
+    flaura = TrialContext(
+        nct_id="NCT02296125", name="FLAURA", phase="PHASE3", indication="NSCLC"
+    )
+    query = AEQuery(
+        drugs=["osimertinib"], terms=["diarrhea"], phase="PHASE3", indication="NSCLC"
+    )
+    records, discarded = parse_label_evidence(result, query, dynamic_trials=[flaura])
+    assert discarded == []
+    summary = [
+        (
+            r.trial_id,
+            r.trial_name,
+            r.phase,
+            r.indication,
+            r.combination_with,
+            r.sample_size,
+            r.severity,
+            r.percent,
+        )
+        for r in records
+    ]
+    assert summary == [
+        ("NCT02296125", "FLAURA", "PHASE3", "NSCLC", [], 279, "any_grade", 58.0),
+        (
+            "NCT02296125",
+            "FLAURA",
+            "PHASE3",
+            "NSCLC",
+            [],
+            279,
+            "grade_3_or_higher",
+            2.2,
+        ),
+        (
+            None,
+            "FLAURA2",
+            None,
+            None,
+            ["pemetrexed and platinum-based chemotherapy"],
+            276,
+            "any_grade",
+            43.0,
+        ),
+        (
+            None,
+            "FLAURA2",
+            None,
+            None,
+            ["pemetrexed and platinum-based chemotherapy"],
+            276,
+            "grade_3_or_higher",
+            2.9,
+        ),
+        (None, "FLAURA2", None, None, [], 275, "any_grade", 41.0),
+        (None, "FLAURA2", None, None, [], 275, "grade_3_or_higher", 0.4),
+        (None, "AURA3", None, None, [], 279, "any_grade", 41.0),
+        (None, "AURA3", None, None, [], 279, "grade_3_to_4", 1.1),
+        (None, "Table 14", None, None, [], 100, "any_grade", 40.0),
+        (None, "Table 14", None, None, [], 100, "grade_3_or_higher", 1.0),
+    ]

@@ -141,6 +141,8 @@ async def test_label_returns_requested_sections_with_full_html(
     assert result.total_count == result.returned_count == 1
     (label,) = result.results
     assert (label.set_id, label.effective_time) == (set_id, effective_time)
+    expected_brand = "LUMAKRAS" if drug == SOTORASIB.drug else "KRAZATI"
+    assert label.brand_names == [expected_brand]
     assert label.sections.total_count == label.sections.returned_count == 4
     assert [section.field for section in label.sections.results] == request.fields
     assert all(section.set_id == set_id for section in label.sections.results)

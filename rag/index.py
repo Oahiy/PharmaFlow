@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, PositiveInt, StringConstraint
 from qdrant_client import QdrantClient, models
 
 from .chunks import parse_chunks
-from .config import CHUNKS_PATH, RagSettings
+from .config import CHUNKS_PATH, RagSettings, resolve_chunks_path
 from .embedding import BM25_MODEL, DENSE_MODEL, MODEL_NAMES
 
 COLLECTION_NAME = "kras_evidence"
@@ -137,7 +137,7 @@ def main() -> None:
     )
     args = parser.parse_args()
     settings = RagSettings.from_env()
-    corpus = CHUNKS_PATH.read_bytes()
+    corpus = resolve_chunks_path(CHUNKS_PATH).read_bytes()
     with closing(QdrantClient(url=str(settings.qdrant_url))) as client:
         if args.if_needed and client.collection_exists(COLLECTION_NAME):
             metadata = verify_index(client, sha256(corpus).hexdigest())

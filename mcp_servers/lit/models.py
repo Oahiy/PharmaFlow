@@ -262,6 +262,7 @@ class DrugLabel(BaseModel):
 
     set_id: str
     effective_time: str | None
+    brand_names: list[str] = Field(default_factory=list)
     sections: ResultList[LabelSection]
 
 

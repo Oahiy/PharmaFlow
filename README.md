@@ -1,16 +1,16 @@
 # PharmaFlow Agent
 
-围绕 **KRAS G12C** 靶点的药物早期研发证据核查与分子评估多智能体系统。系统在同一套有状态会话中串联三类核心工作流，本地演示与评测以已上市抑制剂 **sotorasib**、**adagrasib** 及 ChEMBL 候选化合物集为样本：
+开源、**本地自托管（Local-first）**的药物早期研发证据核查与分子评估多智能体工作台。数据与私有候选分子全程保留在本机，自带任意 OpenAI 兼容 API Key 即可一键运行；同时内置 **KRAS G12C**（`sotorasib`、`adagrasib` 与 ChEMBL 候选化合物集）离线示例与可复现评测集，并支持任意药物/靶点的在线检索与自定义本地语料入库：
 
 | 核心场景 | 工作流闭环 |
 | --- | --- |
-| **临床安全性证据核查** | 联合检索 PubMed 摘要、ClinicalTrials.gov 试验结果与 openFDA 药品说明书；按药物、试验分期、剂量、人群、分级与归因对齐口径，基于 Wilson 置信区间识别跨源冲突并自动补充检索缺口。 |
-| **候选分子类药性筛选** | 上传含 `smiles` 列的化合物 CSV；由 `chem-mcp`（RDKit）确定性计算描述符并执行可配置 Lipinski 与 PAINS 过滤，开放式排序、统计与作图由一次性受限 Docker 沙盒执行并支持按错误类型自愈。 |
+| **临床安全性证据核查** | 联合检索 PubMed 摘要、ClinicalTrials.gov 试验结果与 openFDA 药品说明书（自动解析说明书商品名与分级列头）；按药物、试验分期、剂量、人群、分级与归因对齐口径，基于 Wilson 置信区间识别跨源冲突并自动补充检索缺口。 |
+| **候选分子类药性筛选** | 支持拖拽 CSV、直接粘贴 SMILES 或下载模板快速导入分子库；由 `chem-mcp`（RDKit）确定性计算描述符并执行可配置 Lipinski 与 PAINS 过滤，开放式排序、统计与作图由一次性受限 Docker 沙盒执行并支持按错误类型自愈。 |
 | **人工审批下的分子改造** | RDKit 按预定义反应 SMARTS 枚举降 LogP 类似物，模型负责排序与化学性质权衡说明；通过子图级 `interrupt()` 暂停等待人工勾选或编辑 SMILES，恢复后重算性质并将确认的筛选模板持久化至长期记忆。 |
 
-**技术栈**：Python 3.12 · LangGraph · FastMCP（stdio / Streamable HTTP）· RDKit · Qdrant + FastEmbed · PostgreSQL（Checkpointer / Store / Eval SQL）· Docker SDK Sandbox · FastAPI + SSE · React 19 + TypeScript + Vite + Tailwind CSS + Nginx · Langfuse Cloud
+**技术栈**：Python 3.12 · LangGraph · FastMCP（stdio / Streamable HTTP）· RDKit · Qdrant + FastEmbed · PostgreSQL（Checkpointer / Store / Eval SQL）· Docker SDK Sandbox · FastAPI + SSE · React 19 + TypeScript + Vite + Tailwind CSS + Nginx · Langfuse Cloud（可选）
 
-文档导航：[评测手册](docs/eval.md) · [评测报告](eval/report.md) · [lit-mcp 说明](docs/lit-mcp.md) · [chem-mcp 说明](docs/chem-mcp.md)
+文档导航：[评测手册](docs/eval.md) · [评测报告](eval/report.md) · [lit-mcp 说明](docs/lit-mcp.md) · [chem-mcp 说明](docs/chem-mcp.md) · [开源协议 (MIT)](LICENSE)
 
 ---
 
@@ -76,40 +76,84 @@ flowchart TD
 - **并行多智能体与上下文预算控制**：`Planner` 通过 `with_structured_output(method="function_calling")` 生成子任务并用 `Send` 并行派发独立分支；同时内置工具返回冗余字段裁剪、worker 结构化结论回传，以及超出 token 预算时按**完整工具调用轮次**切分的历史摘要压缩（保留全部原始引用 ID 与数据集 ID，避免产生悬空 `ToolMessage`）。
 - **临床安全性口径对齐与冲突核查**：ClinicalTrials.gov 登记表与 openFDA 说明书 HTML 分级表由确定性代码解析，PubMed 摘要由轻量模型抽取并强制校验原文逐字引句与数值（无法核实即丢弃）。仅在同一试验且药物、剂量、人群、严重程度分级、归因全部对齐时计算 Wilson 95% 置信区间判定真冲突；口径不同仅列明差异维度，避免假冲突误报。
 - **规则受限的分子改造与跨实例 HITL**：严禁模型手写 SMILES，统一由 RDKit 基于 5 条降 LogP 反应规则枚举并校验化学合法性。审批节点内聚在 `MolAnalyst` 子图中，基于 PostgreSQL 共享连接池持久化检查点，支持 API 容器重启或多实例负载均衡下的断点恢复，并将人工确认的“靶点 → Lipinski 阈值 + 检索词”存入 `AsyncPostgresStore` 跨会话精确召回。
-- **隔离沙盒与分类自愈**：每次 `run_python` 均创建一次性 Docker 容器（`network_mode="none"`、非 root `10001:10001`、1 核 CPU、512 MiB 内存且禁用额外 swap、`pids_limit=64`、`cap_drop=["ALL"]`、`no-new-privileges`、执行超时 15 秒）。代码异常回传精简 traceback 供模型最多 3 轮自动修复；超时与 `OOMKilled` 明确提示缩小计算规模而非原样盲目重试；非法 SMILES 在 `chem-mcp` 层逐条隔离。
+- **隔离沙盒与分类自愈**：每次 `run_python` 均创建一次性 Docker 容器（`network_mode="none"`、非 root `10001:10001`、1 核 CPU、512 MiB 内存且禁用额外 swap、`pids_limit=64`、`cap_drop=["ALL"]`、`no-new-privileges`、临时/缓存目录 `tmpfs` 限额与单文件 16 MiB `fsize` 上限、默认并发上限 2、执行超时 15 秒）。代码异常回传精简 traceback 供模型最多 3 轮自动修复；超时与 `OOMKilled` 明确提示缩小计算规模而非原样盲目重试；非法 SMILES 在 `chem-mcp` 层逐条隔离。
 - **本地混合检索与重排**：基于 Qdrant 单集合同时存储 FastEmbed `bge-small-en-v1.5` 稠密向量与开启 IDF 修正的 `Qdrant/bm25` 稀疏向量，查询经药物别名扩展后以 `prefetch + RRF` 融合召回 Top-30，再由 CPU 端 Cross-Encoder 重排输出带精确引用 ID 的 Top-8 证据片段。
 - **开放标准 Agent Skills 按需加载**：将不良事件可比性核查（`ae-comparability`）与类药性筛选（`druglike-screening`）的操作规程及参考表编写为符合 [Agent Skills 规范](https://agentskills.io/specification) 的 `SKILL.md`。常驻系统提示词仅保留技能名与简介，按需调用 `load_skill` 与受路径边界保护的 `read_skill_file`，同一套技能可直接接入 Claude Code 或 Kiro。
 - **可复现录制回放与 SQL 评测闭环**：外部文献/试验/说明书 HTTP 响应支持 `live` / `record` / `replay` 三模式切换。评测结果写入 PostgreSQL 的 `eval` schema，通过手写 SQL（含 `LAG` 窗口函数与按用例自连接）直接生成跨配置汇总、按类别/失败类型分布、相邻轮次差值及带 Langfuse Trace 链接的回归清单。
 
 ---
 
-## 快速开始（Docker Compose 一键部署）
+## 快速开始（3 步本地一键启动）
 
-### 启动完整服务栈
+### 方式一：直接拉取预构建镜像（推荐，无需本地编译）
 
-完整六服务演示要求给 Docker 虚拟机分配至少 **4 GiB** 内存。已运行的 Colima 可先停止，再以新的内存配额启动。
+准备 Docker Engine（或 Docker Desktop / Colima，给虚拟机分配至少 **4 GiB** 内存）。已运行的 Colima 可先调整内存：
 
 ```sh
-colima stop
-colima start --memory 4
+colima stop && colima start --memory 4
 ```
 
-在 4 GiB Colima 上用已有镜像和索引启动六服务，虚拟机内存的采样峰值约为 **1.10 GiB**。同一套服务串行运行三条在线端到端用例（临床证据、上传出图、重启 API 后恢复审批）时，采样峰值约为 **1.95 GiB**。数据取自虚拟机 `/proc/meminfo` 的 `MemTotal - MemAvailable`，约每 0.5 秒采样一次。
-
-准备 Docker Engine（或 Docker Desktop）。在项目根目录复制 [.env.example](.env.example) 为 `.env`，填入 `LLM_API_KEY`，并确认 `LLM_BASE_URL`、`LLM_MODEL`（默认 `deepseek-v4-pro`）与 `LLM_CHEAP_MODEL`（默认 `deepseek-flash`）指向同一兼容端点。如需开启追踪，填入同一 Langfuse Cloud 项目的密钥与区域地址；仅在本地体验功能可设 `LANGFUSE_TRACING_ENABLED=false`。
+只需填入 1 个 `LLM_API_KEY` 即可启动全部服务（`LLM_CHEAP_MODEL` 留空时自动复用 `LLM_MODEL`；未配置 Langfuse 凭据时自动关闭追踪）：
 
 ```sh
+# 1. 下载预构建 Compose 与环境模板
+curl -fsSLO https://raw.githubusercontent.com/Oahiy/PharmaFlow/main/docker-compose.release.yml
+curl -fsSL https://raw.githubusercontent.com/Oahiy/PharmaFlow/main/.env.example -o .env
+
+# 2. 编辑 .env，至少填入 LLM_API_KEY（可按需切换模型与端点，见下方示例）
+
+# 3. 一条命令拉取全部服务与沙盒镜像并后台启动
+docker compose -f docker-compose.release.yml up -d
+```
+
+服务就绪后，打开浏览器访问 Web 科研工作台：`http://127.0.0.1:8080`（API 地址为 `http://127.0.0.1:8000`）。
+
+### 方式二：从源码本地构建
+
+```sh
+git clone https://github.com/Oahiy/PharmaFlow.git
+cd PharmaFlow
 cp .env.example .env
-# 编辑 .env 填入 LLM_API_KEY（及可选的 LANGFUSE_* / NCBI_API_KEY）
+# 编辑 .env 填入 LLM_API_KEY
 
 docker build -t pharmaflow-sandbox:1 sandbox
 docker compose up --build
 ```
 
+### 常用模型接入配置示例
+
+系统兼容所有支持 Function Calling 的 OpenAI 兼容推理接口，`LLM_CHEAP_MODEL` 与 `LANGFUSE_*` 均为可选项：
+
+| 供应商 | `LLM_BASE_URL` | `LLM_MODEL` 示例 | 备注 |
+| --- | --- | --- | --- |
+| **DeepSeek（默认）** | `https://api.deepseek.com` | `deepseek-v4-pro` | 自动关闭 thinking；可另配 `LLM_CHEAP_MODEL=deepseek-flash` 降本 |
+| **阿里云百炼（Qwen）** | `https://dashscope.aliyuncs.com/compatible-mode/v1` | `qwen-max` | 可另配 `LLM_CHEAP_MODEL=qwen-plus` |
+| **OpenAI** | `https://api.openai.com/v1` | `gpt-4o` | 可另配 `LLM_CHEAP_MODEL=gpt-4o-mini` |
+| **OpenRouter** | `https://openrouter.ai/api/v1` | `openai/gpt-4o` | 任意支持强制工具调用的模型 |
+| **本地 Ollama** | `http://host.docker.internal:11434/v1` | `qwen2.5:14b` | `LLM_API_KEY=ollama`，数据完全离线 |
+
+### 运行与内存特性说明
+
+- 在 4 GiB Colima 上用已有镜像和索引启动六服务，虚拟机内存的采样峰值约为 **1.10 GiB**；串行运行三条在线端到端用例（临床证据、上传出图、重启 API 后恢复审批）时，采样峰值约为 **1.95 GiB**（取自虚拟机 `/proc/meminfo` 的 `MemTotal - MemAvailable`，约每 0.5 秒采样一次）。
 - 镜像构建阶段会自动安装锁定依赖并将 3 个 FastEmbed 模型预置到 `lit-mcp` 镜像内，容器启动无需再次联网下载模型。
-- `lit-mcp` 首次启动时会自动从随仓库提供的语料构建 Qdrant `kras_evidence` 索引；后续启动则直接执行语料 SHA-256、模型名称与点数的严格校验。
-- API 在后台对两个长期 MCP 会话探活。运行时失效后，`/health` 和会话入口在进程退出前返回 HTTP 503，API 以非 0 状态退出。MCP 和 API 容器使用不限重启次数的 `on-failure` 策略，API 启动时重新建立会话和连接池。恢复期间正在执行的请求可能中断，已入库的会话和待审批状态可继续读取。
-- 6 个服务（`postgres`、`qdrant`、`lit-mcp`、`chem-mcp`、`api`、`web`）全部健康后，打开浏览器访问 Web 科研工作台：`http://127.0.0.1:8080`（API 地址为 `http://127.0.0.1:8000`）。
+- `lit-mcp` 首次启动时会自动构建 Qdrant `kras_evidence` 索引；后续启动直接执行语料 SHA-256、模型名称与点数的严格校验。
+- API 在后台对两个长期 MCP 会话探活（10 秒超时、连续失败 3 次判定失效）。运行时失效后，`/health` 和会话入口在进程退出前返回 HTTP 503，API 以非 0 状态退出并由 Compose 自动重启重建连接；已入库的会话和待审批状态均可继续读取。
+
+### 自定义靶点本地证据库入库（可选）
+
+除了直接在线检索任意药物的 PubMed、ClinicalTrials.gov 与 openFDA 外，你还可以用一条命令将自己关心靶点/药物的公开文献、登记表和说明书切块并重建本地 Qdrant 混合检索索引：
+
+```sh
+uv run python -m rag.ingest \
+  --pubmed-query '"osimertinib"[Title/Abstract] AND "adverse events" AND hasabstract' \
+  --max-pubmed 50 \
+  --drug osimertinib \
+  --nct NCT02296125 \
+  --append-builtin \
+  --index
+```
+
+随后在 `.env` 中设置 `RAG_CHUNKS_PATH=data/corpus/custom_chunks.jsonl` 并重启 `lit-mcp` 即可在 `search_evidence` 中混合检索自定义语料（不影响默认内置语料与离线评测）。
 
 ### 三大核心场景交互演示
 
@@ -121,7 +165,7 @@ docker compose up --build
 
 #### 演示代码自愈与图表
 
-点击左栏「新建分析会话」，在「数据集」面板拖拽上传 CSV 或直接绑定内置 [data/candidates.csv](data/candidates.csv)（50 个 ChEMBL KRAS G12C 候选分子），可同步在右栏分页预览数据表：
+点击左栏「新建分析会话」，在「数据集」面板拖拽上传 CSV、点击「粘贴 SMILES」快速导入、下载 CSV 模板，或直接绑定内置 [data/candidates.csv](data/candidates.csv)（50 个 ChEMBL KRAS G12C 候选分子），可同步在右栏分页预览数据表：
 
 > 用默认 Lipinski 和 PAINS 条件筛选本轮上传的数据集，列出通过数。然后用 export_properties 导出性质，把派生数据集 ID 传给 run_python，按 QED 降序取前 10，画 MW–LogP 散点图，保存到 /work/output/mw-logp.png。
 
@@ -195,18 +239,19 @@ PharmaFlow/
 ├── mcp_servers/
 │   ├── lit/                # 文献/试验/说明书/混合检索 FastMCP 服务 + HTTP 录制回放层
 │   └── chem/               # RDKit 分子性质计算、Lipinski/PAINS 筛选、反应规则枚举与派生集导出
-├── rag/                    # 语料拉取切块、FastEmbed 模型预下载、Qdrant 混合索引构建与重排检索
+├── rag/                    # 语料拉取切块、自定义靶点入库 CLI (ingest.py)、FastEmbed 与 Qdrant 混合检索
 ├── sandbox/                # 一次性受限 Python 沙盒镜像 (Dockerfile)、Docker SDK 执行器与图表产物管理
 ├── skills/                 # 符合 Agent Skills 开放规范的领域技能 (ae-comparability / druglike-screening)
 ├── api/                    # FastAPI 异步入口、咨询锁、SSE 事件流、会话/模板/数据集 API 与 RDKit SVG 预览
 ├── web/                    # React + TypeScript + Vite + Tailwind CSS 三栏科研工作台与 Nginx 生产容器
-├── ui/                     # 早期 Streamlit 轻量前端（保留以兼容既有 Python 单测）
 ├── eval/                   # 30 条任务评测集、15 条检索标注、6 组冲突样例、Judge、Postgres 建表与报告 SQL
 ├── data/                   # ChEMBL KRAS G12C 候选分子集、HTTP 录制缓存与本地证据语料分块
 ├── scripts/                # 模型结构化输出/温度兼容性探针、Docker 沙盒分段耗时基准脚本
 ├── tests/                  # 分层测试：unit / integration (Postgres + Qdrant) / docker / e2e (Compose 冒烟)
-├── Dockerfile              # 多阶段应用镜像构建 (chem-mcp / lit-mcp / api / ui)
-└── docker-compose.yml      # 六服务本地一键编排配置
+├── Dockerfile              # 多阶段应用镜像构建 (chem-mcp / lit-mcp / api)
+├── docker-compose.yml      # 源码本地开发一键编排配置
+├── docker-compose.release.yml # 拉取 GHCR 预构建镜像的开箱即用编排配置
+└── LICENSE                 # MIT 开源协议
 ```
 
 ---
@@ -224,8 +269,8 @@ uv run python -m rag.download_models
 uv run python -m rag.index --if-needed
 docker build -t pharmaflow-sandbox:1 sandbox
 
-# 终端 1：启动多智能体 API（确保 .env 或命令中已提供 LLM_CHEAP_MODEL）
-AGENT_GRAPH_MODE=multi LLM_CHEAP_MODEL=deepseek-flash uv run python -m api.serve
+# 终端 1：启动多智能体 API（未设置 LLM_CHEAP_MODEL 时自动复用 LLM_MODEL）
+AGENT_GRAPH_MODE=multi uv run python -m api.serve
 
 # 终端 2：安装依赖并启动 Web 科研工作台（http://127.0.0.1:8080）
 cd web && npm install && npm run dev
@@ -303,8 +348,15 @@ uv run python -m eval.report --output eval/report.md
 ## 安全边界与已知局限
 
 - **Docker Socket 挂载风险与生产替代方案**：在本地 Compose 演示中，`api` 容器通过挂载宿主机 `/var/run/docker.sock` 创建一次性沙盒容器，这在权限模型上等同于向 `api` 授予宿主机 root 等级控制权，且普通 Docker 容器仍与宿主机共享内核。**该配置仅限本地受控环境演示使用**；生产环境应替换为 **gVisor（`runsc`）**、**Firecracker 微虚拟机**，或接入 **E2B** 等独立隔离的远程托管沙盒服务。
-- **沙盒磁盘配额限制**：一次性沙盒容器的可写层共享宿主机 Docker 磁盘空间，恶意或失控脚本仍可能在 15 秒窗口内写满临时文件；输出归档大小与 PNG 格式限制在执行结束取回产物时生效。
-- **医学证据比较与抽取边界**：sotorasib（CodeBreaK 200）与 adagrasib（KRYSTAL-12）缺乏头对头随机对照试验，跨试验不良事件对比表仅作并列证据参考，不能直接外推相对安全性优劣；计算化学描述符亦不等同于体内药代动力学或临床活性。此外，严格的原文逐字引句核验在面对高度缩写或跨句指代的摘要时可能保守丢弃记录（例如留出集 `PMID:36546651` 首次抽取保留 0 条）。
+- **沙盒磁盘配额限制**：一次性沙盒容器的临时与缓存可写目录（`/tmp`、`/var/tmp`、`/home/sandbox`、`/work/.matplotlib`）均挂载为限额 `tmpfs`，同时通过 `ulimits(fsize=16 MiB)` 封顶单文件大小并默认限制沙盒并发数为 2；输出目录 `/work/output` 因需兼容 Docker `get_archive` 仍位于容器可写层，退出后立即随容器销毁。
+- **医学证据比较与抽取边界**：不同药物的非头对头随机对照试验（例如 sotorasib 的 CodeBreaK 200 与 adagrasib 的 KRYSTAL-12）仅作并列证据参考，不能直接外推相对安全性优劣；计算化学描述符亦不等同于体内药代动力学或临床活性。此外，严格的原文逐字引句核验在面对高度缩写或跨句指代的摘要时可能保守丢弃记录（例如留出集 `PMID:36546651` 首次抽取保留 0 条）。
 - **评测采样波动与判分偏好**：受限于推理成本，30 条全量对比实验采用 `temperature=0` 单次运行，API 后端的非确定性与 LLM-as-judge 与主模型同源带来的偏好仍可能引入小幅波动；检索评测的 Recall@8 与 MRR 基于人工翻译的英文检索词和候选池标注计算。
-- **长会话历史重建开销**：Streamlit 页面刷新时，多智能体模式需扫描该会话已完成轮次的父图检查点以按子任务顺序还原工具调用与图表记录（见 [api/history.py](api/history.py)），读取耗时随单会话轮次增长线性增加。
+- **长会话历史重建开销**：页面刷新时，多智能体模式需扫描该会话已完成轮次的父图检查点以按子任务顺序还原工具调用与图表记录（见 [api/history.py](api/history.py)），读取耗时随单会话轮次增长线性增加。
 - **当前剩余 Bad Case**：在最新一轮 30 条评测（27/30 通过）中，剩余 3 例未通过分别为 `C02`（Planner 未置位结构化 `ae_query`）、`M06`（首次 `search_evidence` 查询词仅写论文全称而漏带试验代号 `CodeBreaK`）和 `S01`（`Reporter` 汇总单分子结果时省略了输入 SMILES 原文标识）；另有 `H03` 任务通过但修复预置报错脚本时跳过了 `load_skill` 调用（逐例分析见 [docs/eval.md](docs/eval.md#task-12-对比实验与-bad-case-迭代记录)）。
+
+---
+
+## 开源协议与科研免责声明
+
+- **开源协议**：本项目基于 [MIT License](LICENSE) 开源。
+- **Research Use Only（RUO）**：PharmaFlow 生成的临床不良事件对比表、文献引句溯源、计算化学描述符及类似物改造建议**仅供早期药物研发与科研文献辅助参考**，不构成临床诊疗建议、用药决策或监管申报依据。

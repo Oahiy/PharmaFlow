@@ -1,8 +1,10 @@
 import {
   CheckCircle2,
+  ClipboardPaste,
   Database,
   Download,
   Eye,
+  FileDown,
   FileSpreadsheet,
   Upload,
 } from "lucide-react";
@@ -10,8 +12,10 @@ import { useRef, useState } from "react";
 
 import { api } from "../../lib/api.ts";
 import { cn } from "../../lib/cn.ts";
+import { SAMPLE_CSV_TEMPLATE } from "../../lib/smilesImport.ts";
 import { formatBytes } from "../../lib/time.ts";
 import type { DatasetKind, DatasetSummary } from "../../types/api.ts";
+import { PasteSmilesModal } from "./PasteSmilesModal.tsx";
 
 interface DatasetPanelProps {
   datasets: DatasetSummary[];
@@ -51,6 +55,19 @@ export function DatasetPanel({
 }: DatasetPanelProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [dragOver, setDragOver] = useState(false);
+  const [pasteOpen, setPasteOpen] = useState(false);
+
+  const handleDownloadTemplate = () => {
+    const blob = new Blob([SAMPLE_CSV_TEMPLATE], {
+      type: "text/csv;charset=utf-8;",
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "pharmaflow-template.csv";
+    link.click();
+    URL.revokeObjectURL(url);
+  };
 
   const handleFiles = async (files: FileList | null) => {
     const file = files?.[0];
@@ -110,7 +127,27 @@ export function DatasetPanel({
           </div>
         </div>
 
-        {uploadError !== null && (
+        <div className="mt-2 grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            disabled={uploading}
+            onClick={() => setPasteOpen(true)}
+            className="inline-flex h-7.5 items-center justify-center gap-1 rounded-xl bg-[var(--bg-subtle)] px-2 text-[11px] font-medium text-[var(--text-primary)] transition hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] active:scale-[0.98] disabled:opacity-50"
+          >
+            <ClipboardPaste className="h-3 w-3" />
+            粘贴 SMILES
+          </button>
+          <button
+            type="button"
+            onClick={handleDownloadTemplate}
+            className="inline-flex h-7.5 items-center justify-center gap-1 rounded-xl bg-[var(--bg-subtle)] px-2 text-[11px] font-medium text-[var(--text-secondary)] transition hover:text-[var(--text-primary)] active:scale-[0.98]"
+          >
+            <FileDown className="h-3 w-3" />
+            CSV 模板
+          </button>
+        </div>
+
+        {uploadError !== null && !pasteOpen && (
           <div className="mt-2 rounded-xl border border-[var(--danger-vivid)]/25 bg-[var(--danger-soft)] px-2.5 py-2 text-xs text-[var(--danger)]">
             {uploadError}
           </div>
@@ -231,6 +268,15 @@ export function DatasetPanel({
           })
         )}
       </div>
+
+      {pasteOpen && (
+        <PasteSmilesModal
+          uploading={uploading}
+          serverError={uploadError}
+          onClose={() => setPasteOpen(false)}
+          onUploadFile={onUploadFile}
+        />
+      )}
     </div>
   );
 }

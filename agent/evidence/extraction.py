@@ -27,6 +27,7 @@ from mcp_servers.lit.models import (
     PubMedSearchResult,
     SearchEvidenceResult,
     TrialAdverseEventsResult,
+    TrialSearchResult,
 )
 from mcp_servers.lit.vocabulary import (
     canonical_drug,
@@ -44,11 +45,24 @@ from .models import (
     DiscardReason,
     EvidenceBatch,
     Indication,
+    Phase,
     Severity,
     unique_evidence,
 )
 from .parsers import parse_label_evidence, parse_trial_evidence, trial_table_coverage
-from .registry import find_trial, trial_for_primary_report
+from .registry import (
+    Trial,
+    TrialContext,
+    find_trial,
+    infer_indication,
+    infer_phase,
+    infer_trial_indication,
+    lookup_trial,
+    phase_from_list,
+    trial_acronyms_from_pubmed,
+    trial_acronyms_from_title,
+    trial_for_primary_report,
+)
 from .scope import mentions_adverse_events, quote_numbers, scope_error
 
 AE_EXTRACTOR = "AEExtractor"
@@ -156,9 +170,7 @@ def pubmed_chunks(messages: Iterable[BaseMessage]) -> Iterator[tuple[str, str, s
 
 def _relevant(document: PubMedDocument, query: AEQuery) -> bool:
     text = normalize_spelling(document.text)
-    if not drugs_in(document.text).intersection(query.drugs) and not any(
-        re.search(rf"(?<!\w){re.escape(drug)}(?!\w)", text) for drug in query.drugs
-    ):
+    if not drugs_in(document.text, query.drugs).intersection(query.drugs):
         return False
     if "adverse" in text or mentions_adverse_events(text):
         return True
@@ -177,11 +189,173 @@ def _collapsed(text: str) -> str:
     return " ".join(text.split())
 
 
+def _single[T](values: set[T]) -> T | None:
+    return next(iter(values)) if len(values) == 1 else None
+
+
+def discover_trials(
+    messages: Sequence[BaseMessage], query: AEQuery
+) -> list[TrialContext]:
+    """Derive trial metadata from successful search_trials and PubMed tool outputs."""
+    exclude = list(query.drugs)
+    summaries = []
+    documents: list[PubMedDocument] = []
+    for message in messages:
+        if not isinstance(message, ToolMessage) or message.status != "success":
+            continue
+        match message.name:
+            case "get_label_section":
+                label_result = LabelSectionResult.model_validate(
+                    structured_result(message)
+                )
+                for label in label_result.results:
+                    exclude.extend(label.brand_names)
+            case "search_trials":
+                trials_result = TrialSearchResult.model_validate(
+                    structured_result(message)
+                )
+                summaries.extend(trials_result.results)
+            case "search_pubmed":
+                pubmed = PubMedSearchResult.model_validate(structured_result(message))
+                for article in pubmed.results:
+                    parts = (
+                        article.title,
+                        None if article.abstract is None else article.abstract.text,
+                    )
+                    documents.append(
+                        PubMedDocument(
+                            f"PMID:{article.pmid}",
+                            "\n".join(part for part in parts if part is not None),
+                        )
+                    )
+    documents.extend(merge_pubmed_chunks(pubmed_chunks(messages)))
+
+    nct_order: list[str] = []
+    trial_phases: dict[str, set[Phase]] = defaultdict(set)
+    trial_indications: dict[str, set[Indication]] = defaultdict(set)
+    trial_acronyms: dict[str, list[str]] = defaultdict(list)
+    for summary in summaries:
+        nct_id = summary.nct_id.upper()
+        if find_trial(nct_id) is not None:
+            continue
+        if nct_id not in nct_order:
+            nct_order.append(nct_id)
+        if summary.phases is not None:
+            phase = phase_from_list(summary.phases.results)
+            if phase is not None:
+                trial_phases[nct_id].add(phase)
+        conditions = () if summary.conditions is None else summary.conditions.results
+        indication = infer_trial_indication(conditions, summary.title)
+        if indication is not None:
+            trial_indications[nct_id].add(indication)
+        trial_acronyms[nct_id].extend(
+            trial_acronyms_from_title(summary.title, exclude=exclude)
+        )
+
+    pubmed_phases: dict[str, set[Phase]] = defaultdict(set)
+    pubmed_indications: dict[str, set[Indication]] = defaultdict(set)
+    pubmed_acronyms: dict[str, list[str]] = defaultdict(list)
+    for document in documents:
+        ncts = {match.upper() for match in _NCT.findall(document.text)}
+        if len(ncts) != 1:
+            continue
+        (nct_id,) = ncts
+        if find_trial(nct_id) is not None:
+            continue
+        if nct_id not in nct_order:
+            nct_order.append(nct_id)
+        phase = infer_phase(document.text)
+        if phase is not None:
+            pubmed_phases[nct_id].add(phase)
+        indication = infer_indication(document.text)
+        if indication is not None:
+            pubmed_indications[nct_id].add(indication)
+        pubmed_acronyms[nct_id].extend(
+            trial_acronyms_from_pubmed(document.text, nct_id, exclude=exclude)
+        )
+
+    discovered: list[TrialContext] = []
+    for nct_id in nct_order:
+        phase = (
+            _single(trial_phases[nct_id])
+            if trial_phases[nct_id]
+            else _single(pubmed_phases[nct_id])
+        )
+        indication = (
+            _single(trial_indications[nct_id])
+            if trial_indications[nct_id]
+            else _single(pubmed_indications[nct_id])
+        )
+        seen_names: set[str] = set()
+        names: list[str] = []
+        for candidate in (*trial_acronyms[nct_id], *pubmed_acronyms[nct_id]):
+            key = candidate.casefold()
+            if key not in seen_names:
+                seen_names.add(key)
+                names.append(candidate)
+        name = names[0] if names else None
+        if name is None and phase is None and indication is None:
+            continue
+        discovered.append(
+            TrialContext(
+                nct_id=nct_id,
+                name=name,
+                phase=phase,
+                indication=indication,
+                aliases=tuple(names[1:]),
+            )
+        )
+    return discovered
+
+
+def enrich_record(
+    record: AEEvidence, dynamic_trials: Sequence[TrialContext]
+) -> AEEvidence:
+    """Fill missing trial metadata on a record using discovered trial contexts."""
+    if not dynamic_trials:
+        return record
+    if record.trial_id is not None:
+        trial = lookup_trial(record.trial_id, dynamic_trials)
+    elif record.source_type == "label":
+        trial = lookup_trial(record.quote.partition("\n")[0], dynamic_trials)
+    elif record.trial_name is not None:
+        trial = lookup_trial(record.trial_name, dynamic_trials)
+    else:
+        trial = None
+    if trial is None:
+        return record
+    updates: dict[str, object] = {}
+    if record.trial_id is None:
+        updates["trial_id"] = trial.nct_id
+    if record.trial_name is None and trial.name is not None:
+        updates["trial_name"] = trial.name
+    if record.phase is None and trial.phase is not None:
+        updates["phase"] = trial.phase
+    if record.indication is None and trial.indication is not None:
+        updates["indication"] = trial.indication
+    return record.model_copy(update=updates) if updates else record
+
+
+def enrich_records(
+    records: Iterable[AEEvidence], dynamic_trials: Sequence[TrialContext]
+) -> list[AEEvidence]:
+    """Return only records whose missing trial metadata was filled."""
+    if not dynamic_trials:
+        return []
+    enriched = []
+    for record in records:
+        updated = enrich_record(record, dynamic_trials)
+        if updated != record:
+            enriched.append(updated)
+    return enriched
+
+
 def _verified_record(
     document: PubMedDocument,
     text: str,
     extracted: ExtractedAE,
     drug: str,
+    dynamic_trials: Sequence[TrialContext] = (),
 ) -> AEEvidence | DiscardedExtraction:
     def discard(reason: DiscardReason, detail: str) -> DiscardedExtraction:
         return DiscardedExtraction(
@@ -223,7 +397,7 @@ def _verified_record(
     trial = (
         trial_for_primary_report(document.source_id)
         if extracted.trial is None
-        else find_trial(extracted.trial)
+        else lookup_trial(extracted.trial, dynamic_trials)
     )
     trial_id = None if trial is None else trial.nct_id
     if (
@@ -232,7 +406,21 @@ def _verified_record(
         and _NCT.fullmatch(extracted.trial)
     ):
         trial_id = extracted.trial.upper()
-    registry_indication = None if trial is None else trial.indication
+    if isinstance(trial, Trial):
+        registry_indication = trial.indication
+        indication = (
+            extracted.indication if registry_indication is None else registry_indication
+        )
+        trusted_indication = registry_indication is not None
+    elif extracted.indication is not None:
+        indication = extracted.indication
+        trusted_indication = False
+    elif trial is not None and trial.indication is not None:
+        indication = trial.indication
+        trusted_indication = True
+    else:
+        indication = None
+        trusted_indication = False
     try:
         record = AEEvidence(
             drug=drug,
@@ -242,9 +430,7 @@ def _verified_record(
             trial_id=trial_id,
             trial_name=None if trial is None else trial.name,
             phase=None if trial is None else trial.phase,
-            indication=extracted.indication
-            if registry_indication is None
-            else registry_indication,
+            indication=indication,
             arm=arm,
             dose=None if extracted.dose is None else normalize_dose(extracted.dose),
             sample_size=extracted.at_risk,
@@ -261,7 +447,7 @@ def _verified_record(
         record,
         quotes,
         document.text,
-        registry_indication=registry_indication is not None,
+        registry_indication=trusted_indication,
     ):
         return discard("scope_not_verified", f"{error} · {quote}")
     return record
@@ -274,6 +460,7 @@ async def extract_pubmed_documents(
     config: RunnableConfig,
     *,
     seen: Iterable[str] = (),
+    dynamic_trials: Sequence[TrialContext] = (),
 ) -> EvidenceBatch:
     hashes = dict.fromkeys(seen)
     pending = []
@@ -328,7 +515,9 @@ async def extract_pubmed_documents(
             drug = canonical_drug(record.drug)
             term = None if record.term is None else term_key(record.term)
             if drug in query.drugs and term in terms:
-                verified.append(_verified_record(document, text, record, drug))
+                verified.append(
+                    _verified_record(document, text, record, drug, dynamic_trials)
+                )
         return verified
 
     records, discarded = [], []
@@ -352,7 +541,9 @@ async def extract_batch(
 ) -> EvidenceBatch:
     """Extract new tool data, reusing earlier excerpts of any touched PubMed paper."""
     previous = EvidenceBatch() if batch is None else batch
-    records, discarded = list(previous.records), list(previous.discarded)
+    dynamic_trials = discover_trials(messages, query)
+    records = [enrich_record(record, dynamic_trials) for record in previous.records]
+    discarded = list(previous.discarded)
     coverage = list(previous.trial_table_coverage)
     documents: list[PubMedDocument] = []
     new_messages = messages[previous.through :]
@@ -364,11 +555,17 @@ async def extract_batch(
                 trial = TrialAdverseEventsResult.model_validate(
                     structured_result(message)
                 )
-                records.extend(parse_trial_evidence(trial, query))
-                coverage.extend(trial_table_coverage(trial, query))
+                records.extend(
+                    parse_trial_evidence(trial, query, dynamic_trials=dynamic_trials)
+                )
+                coverage.extend(
+                    trial_table_coverage(trial, query, dynamic_trials=dynamic_trials)
+                )
             case "get_label_section":
                 label = LabelSectionResult.model_validate(structured_result(message))
-                found, rejected = parse_label_evidence(label, query)
+                found, rejected = parse_label_evidence(
+                    label, query, dynamic_trials=dynamic_trials
+                )
                 records.extend(found)
                 discarded.extend(rejected)
             case "search_pubmed":
@@ -400,6 +597,7 @@ async def extract_batch(
         model,
         config,
         seen=previous.documents,
+        dynamic_trials=dynamic_trials,
     )
     return EvidenceBatch(
         records=unique_evidence([*records, *pubmed_batch.records]),

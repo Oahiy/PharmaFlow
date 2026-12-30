@@ -139,6 +139,9 @@ export function Composer({
             </div>
           </div>
         </div>
+        <p className="mt-2 text-center text-[10.5px] text-[var(--text-muted)]">
+          仅供早期药物研发与科研文献辅助参考（Research Use Only），不构成临床诊疗或监管申报依据。
+        </p>
       </div>
     </div>
   );

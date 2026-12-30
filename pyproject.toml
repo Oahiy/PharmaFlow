@@ -15,7 +15,6 @@ dependencies = [
     "langfuse",
     "langgraph",
     "langgraph-checkpoint-postgres",
-    "markdown-it-py>=4.3.0",
     "matplotlib",
     "mcp<2",
     "openai>=3.57.0",
@@ -29,7 +28,6 @@ dependencies = [
     "qdrant-client",
     "rdkit",
     "requests",
-    "streamlit",
     "urllib3",
     "uvicorn[standard]",
 ]

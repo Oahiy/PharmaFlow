@@ -176,7 +176,7 @@ export function TopBar({
               PharmaFlow
             </span>
             <span className="hidden rounded-full bg-[var(--bg-subtle)] px-2 py-0.5 text-[10.5px] font-medium tracking-tight text-[var(--text-secondary)] sm:inline-block">
-              KRAS G12C
+              研发工作台
             </span>
           </div>
         </div>

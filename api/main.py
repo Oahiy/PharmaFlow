@@ -332,7 +332,6 @@ async def resume_thread(
 @router.get("/threads/{thread_id}")
 async def get_thread(thread_id: UUID, graph: GraphDependency) -> ThreadState:
     from agent.graph import is_multi_graph
-    from agent.state import ordered_results
 
     from .history import multi_history
 
@@ -347,7 +346,10 @@ async def get_thread(thread_id: UUID, graph: GraphDependency) -> ThreadState:
     analog_comparisons = None
     issues = None
     if is_multi_graph(graph):
-        messages, incomplete, step_count = await multi_history(graph, config, snapshot)
+        reconstructed = await multi_history(graph, config, snapshot)
+        messages = reconstructed.messages
+        incomplete = reconstructed.incomplete
+        step_count = reconstructed.step_count
         values = snapshot.values
         if "tasks" in values:
             plan = PlanSummary(
@@ -355,25 +357,10 @@ async def get_thread(thread_id: UUID, graph: GraphDependency) -> ThreadState:
                 ae_query=values.get("ae_query"),
                 recalled_template=values.get("recalled_template"),
             )
-            comparisons = [
-                result.analog_comparison
-                for result in ordered_results(values)
-                if result.analog_comparison is not None
-            ]
-            if comparisons:
-                analog_comparisons = comparisons
-        raw_comparison = values.get("ae_comparison")
-        if raw_comparison is not None:
-            discarded = [
-                item
-                for result in values["evidence_results"]
-                if result.extraction is not None
-                for item in result.extraction.discarded
-            ]
-            joined = values.get("ae_joined_extraction")
-            if joined is not None:
-                discarded.extend(joined.discarded)
-            ae_comparison = build_ae_comparison_payload(raw_comparison, discarded)
+        if reconstructed.analog_comparisons:
+            analog_comparisons = reconstructed.analog_comparisons
+        if reconstructed.latest_ae is not None:
+            ae_comparison = build_ae_comparison_payload(*reconstructed.latest_ae)
         raw_issues = values.get("issues")
         if raw_issues:
             issues = summarize_issues(raw_issues)

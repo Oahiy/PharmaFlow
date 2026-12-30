@@ -3,9 +3,11 @@ import { describe, it } from "node:test";
 
 import {
   buildForestPlotModel,
+  extractLiteratureExcerpts,
   findCitationProvenance,
   highlightQuoteNumbers,
 } from "../evidence.ts";
+import { createInitialLiveRun } from "../streamReducer.ts";
 import type { AEComparisonPayload, HistoryMessage } from "../../types/api.ts";
 
 const SAMPLE_COMPARISON: AEComparisonPayload = {
@@ -163,5 +165,168 @@ describe("findCitationProvenance", () => {
     assert.equal(result.toolExcerpts.length, 1);
     assert.equal(result.toolExcerpts[0].section, "FINDINGS");
     assert.equal(result.toolExcerpts[0].truncated, false);
+  });
+
+  it("parses real lit-mcp schemas for openFDA labels, CT.gov AE tables, search_trials, and live runs", () => {
+    const labelPayload = {
+      request: { drug: "osimertinib", fields: ["warnings_and_cautions", "adverse_reactions_table"] },
+      total_count: 1,
+      returned_count: 1,
+      results: [
+        {
+          set_id: "5e81b4a7-b971-45e1-9c31-29cea8c87ce7",
+          effective_time: "20260914",
+          brand_names: ["TAGRISSO"],
+          sections: {
+            total_count: 2,
+            returned_count: 2,
+            results: [
+              {
+                status: "present",
+                field: "warnings_and_cautions",
+                set_id: "5e81b4a7-b971-45e1-9c31-29cea8c87ce7",
+                content: {
+                  total_count: 1,
+                  returned_count: 1,
+                  results: [
+                    {
+                      text: "5.1 Interstitial Lung Disease (ILD)/Pneumonitis occurred in 4% of 1813 patients.",
+                      original_length: 5200,
+                      truncated: true,
+                    },
+                  ],
+                },
+              },
+              {
+                status: "present",
+                field: "adverse_reactions_table",
+                set_id: "5e81b4a7-b971-45e1-9c31-29cea8c87ce7",
+                content: {
+                  total_count: 1,
+                  returned_count: 1,
+                  results: [
+                    {
+                      text: "<table><caption>Table 8. Adverse Reactions in FLAURA</caption><tr><td>Diarrhea</td><td>58</td></tr></table>",
+                      original_length: 105,
+                      truncated: false,
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        },
+      ],
+    };
+
+    const trialAePayload = {
+      nct_id: "NCT02296125",
+      category: "all",
+      term: "Diarrhoea",
+      has_results: true,
+      adverse_events: {
+        frequencyThreshold: "5",
+        timeFrame: null,
+        description: null,
+        groups: {
+          total_count: 1,
+          returned_count: 1,
+          results: [
+            {
+              nct_id: "NCT02296125",
+              group_id: "EG000",
+              title: "Osimertinib 80 mg (Global Cohort)",
+              dose: "80 mg QD",
+              deaths_num_affected: null,
+              deaths_num_at_risk: null,
+              serious_num_affected: 74,
+              serious_num_at_risk: 279,
+              other_num_affected: 273,
+              other_num_at_risk: 279,
+            },
+          ],
+        },
+        serious: {
+          total_count: 1,
+          matched_count: 1,
+          returned_count: 1,
+          results: [
+            {
+              nct_id: "NCT02296125",
+              term: "Diarrhoea",
+              stats: {
+                total_count: 1,
+                returned_count: 1,
+                results: [{ group_id: "EG000", num_affected: 3, num_at_risk: 279 }],
+              },
+            },
+          ],
+        },
+        other: null,
+      },
+    };
+
+    const searchTrialsPayload = {
+      request: { condition: "NSCLC", drug: "osimertinib" },
+      total_count: 1,
+      returned_count: 1,
+      results: [
+        {
+          nct_id: "NCT02296125",
+          title: "AZD9291 Versus Gefitinib in Untreated NSCLC (FLAURA)",
+          overall_status: "COMPLETED",
+          conditions: { results: ["Carcinoma, Non-Small-Cell Lung"] },
+          interventions: { results: ["Osimertinib"] },
+          phases: { results: ["PHASE3"] },
+        },
+      ],
+    };
+
+    const messages: HistoryMessage[] = [
+      {
+        role: "tool",
+        name: "get_label_section",
+        tool_call_id: "lbl-1",
+        status: "success",
+        content: [{ type: "text", text: JSON.stringify(labelPayload) }],
+      },
+      {
+        role: "tool",
+        name: "get_trial_adverse_events",
+        tool_call_id: "ae-1",
+        status: "success",
+        content: [{ type: "text", text: JSON.stringify(trialAePayload) }],
+      },
+    ];
+
+    const liveRun = createInitialLiveRun("核查 FLAURA");
+    liveRun.standaloneTools.push({
+      toolCallId: "st-1",
+      toolName: "search_trials",
+      subtaskId: null,
+      status: "success",
+      output: JSON.stringify([{ type: "text", text: JSON.stringify(searchTrialsPayload) }]),
+    });
+
+    const all = extractLiteratureExcerpts(messages, liveRun);
+    assert.equal(all.length, 4);
+
+    const labelProv = findCitationProvenance(
+      "5e81b4a7-b971-45e1-9c31-29cea8c87ce7",
+      null,
+      messages,
+      liveRun,
+    );
+    assert.equal(labelProv.toolExcerpts.length, 2);
+    assert.equal(labelProv.toolExcerpts[0].truncated, true);
+    assert.ok(labelProv.toolExcerpts[0].text.includes("1813 patients"));
+    assert.ok(labelProv.toolExcerpts[1].text.includes("Table 8. Adverse Reactions in FLAURA"));
+    assert.ok(labelProv.toolExcerpts[0].url?.includes("5e81b4a7-b971-45e1-9c31-29cea8c87ce7"));
+
+    const trialProv = findCitationProvenance("NCT02296125", null, messages, liveRun);
+    assert.equal(trialProv.toolExcerpts.length, 2);
+    assert.ok(trialProv.toolExcerpts[0].text.includes("74/279"));
+    assert.ok(trialProv.toolExcerpts[0].text.includes("3/279"));
+    assert.ok(trialProv.toolExcerpts[1].text.includes("PHASE3"));
   });
 });

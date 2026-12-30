@@ -28,6 +28,9 @@ DATA_INSTRUCTIONS = (
 )
 SUMMARY_PROMPT = (
     "用中文简要概括较早的会话内容，保留已取得的证据、数值、工具结果和限制。"
+    "压缩文献、试验或说明书工具结果时，必须按来源和查询术语（term）分别保留 "
+    "matched_count、returned_count、truncated 状态及各治疗组的受影响人数/分母与百分比，"
+    "不得混淆或丢弃不同事件术语的检索结果。"
     "历史原始编号会由程序附上。" + DATA_INSTRUCTIONS
 )
 _REDUNDANT_FIELDS = {"request", "expanded_query", "rerank_score"}

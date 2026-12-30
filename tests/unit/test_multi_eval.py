@@ -261,7 +261,7 @@ async def test_multi_self_healing_scores_only_the_model_repairs(
     ] == ["repaired"]
 
 
-async def test_multi_eval_requires_cheap_model_before_starting_langfuse(monkeypatch):
+async def test_multi_eval_validates_settings_before_starting_langfuse(monkeypatch):
     for name, value in {
         "AGENT_GRAPH_MODE": "multi",
         "LANGFUSE_TRACING_ENABLED": "false",
@@ -269,12 +269,16 @@ async def test_multi_eval_requires_cheap_model_before_starting_langfuse(monkeypa
         "LLM_BASE_URL": "https://example.invalid/v1",
         "LLM_API_KEY": "test",
         "LLM_MODEL": "strong",
+        "LLM_CHEAP_MODEL": "   ",
     }.items():
         monkeypatch.setenv(name, value)
-    monkeypatch.delenv("LLM_CHEAP_MODEL", raising=False)
 
-    with pytest.raises(ValidationError, match="LLM_CHEAP_MODEL"):
-        await evaluate("missing-cheap-model")
+    with pytest.raises(ValidationError, match="cheap_model"):
+        await evaluate("invalid-cheap-model")
+
+    monkeypatch.delenv("LLM_CHEAP_MODEL", raising=False)
+    with pytest.raises(RuntimeError, match="LANGFUSE_TRACING_ENABLED=false"):
+        await evaluate("fallback-cheap-model")
 
 
 @pytest.mark.parametrize(

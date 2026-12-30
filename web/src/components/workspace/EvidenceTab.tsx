@@ -2,6 +2,8 @@ import {
   AlertTriangle,
   BookOpen,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   ExternalLink,
   FileSearch,
   Info,
@@ -17,13 +19,16 @@ import {
   buildForestPlotModel,
   DIMENSION_LABELS,
   DISCARD_REASON_LABELS,
+  extractLiteratureExcerpts,
   findCitationProvenance,
   highlightQuoteNumbers,
   INDICATION_LABELS,
   PHASE_LABELS,
   SEVERITY_LABELS,
   SOURCE_TYPE_LABELS,
+  type ToolExcerptMatch,
 } from "../../lib/evidence.ts";
+import type { LiveRunState } from "../../lib/streamReducer.ts";
 import type {
   AEComparisonPayload,
   AEEvidenceItem,
@@ -34,6 +39,7 @@ import { EvidenceForestPlot } from "./EvidenceForestPlot.tsx";
 interface EvidenceTabProps {
   aeComparison: AEComparisonPayload | null;
   messages: HistoryMessage[];
+  liveRun?: LiveRunState | null;
   selectedCitation: string | null;
   onClearCitation: () => void;
 }
@@ -60,22 +66,70 @@ function HighlightedQuote({ record }: { record: AEEvidenceItem }) {
   );
 }
 
+function ExcerptCard({ excerpt }: { excerpt: ToolExcerptMatch }) {
+  return (
+    <div className="rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)]/70 p-2.5 text-[11px]">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <div className="font-semibold text-[var(--text-primary)]">
+            {excerpt.title ?? excerpt.id}
+          </div>
+          <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-[var(--text-muted)]">
+            <span className="font-mono text-[var(--accent)]">
+              {excerpt.citationKey}
+            </span>
+            <span>·</span>
+            <span className="font-mono">{excerpt.toolName}</span>
+            {excerpt.section && <span>· {excerpt.section}</span>}
+            {excerpt.truncated && (
+              <span className="rounded-full bg-[var(--warn-soft)] px-1.5 py-0.25 font-medium text-[var(--warn)]">
+                摘录已截断
+              </span>
+            )}
+          </div>
+        </div>
+        {excerpt.url && (
+          <a
+            href={excerpt.url}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex shrink-0 items-center gap-0.5 text-[10px] font-medium text-[var(--accent)] hover:underline"
+          >
+            原文
+            <ExternalLink className="h-2.5 w-2.5" />
+          </a>
+        )}
+      </div>
+      <p className="mt-1.5 max-h-40 overflow-y-auto whitespace-pre-wrap leading-relaxed text-[var(--text-secondary)]">
+        {excerpt.text}
+      </p>
+    </div>
+  );
+}
+
 export function EvidenceTab({
   aeComparison,
   messages,
+  liveRun = null,
   selectedCitation,
   onClearCitation,
 }: EvidenceTabProps) {
   const [selectedRecordId, setSelectedRecordId] = useState<string | null>(null);
   const [drugFilter, setDrugFilter] = useState<string>("all");
   const [inScopeOnly, setInScopeOnly] = useState(false);
+  const [sourcesExpanded, setSourcesExpanded] = useState(false);
+
+  const literatureExcerpts = useMemo(
+    () => extractLiteratureExcerpts(messages, liveRun),
+    [liveRun, messages],
+  );
 
   const provenance = useMemo(
     () =>
       selectedCitation === null
         ? null
-        : findCitationProvenance(selectedCitation, aeComparison, messages),
-    [aeComparison, messages, selectedCitation],
+        : findCitationProvenance(selectedCitation, aeComparison, messages, liveRun),
+    [aeComparison, liveRun, messages, selectedCitation],
   );
 
   const drugs = useMemo(
@@ -85,6 +139,9 @@ export function EvidenceTab({
         : Array.from(new Set(aeComparison.records.map((rec) => rec.drug))),
     [aeComparison],
   );
+
+  const activeDrugFilter =
+    drugFilter !== "all" && drugs.includes(drugFilter) ? drugFilter : "all";
 
   const matchingIds = useMemo(
     () => new Set(aeComparison?.matching_ids ?? []),
@@ -96,7 +153,7 @@ export function EvidenceTab({
       return [];
     }
     return aeComparison.records.filter((record) => {
-      if (drugFilter !== "all" && record.drug !== drugFilter) {
+      if (activeDrugFilter !== "all" && record.drug !== activeDrugFilter) {
         return false;
       }
       if (inScopeOnly && !matchingIds.has(record.evidence_id)) {
@@ -104,7 +161,7 @@ export function EvidenceTab({
       }
       return true;
     });
-  }, [aeComparison, drugFilter, inScopeOnly, matchingIds]);
+  }, [activeDrugFilter, aeComparison, inScopeOnly, matchingIds]);
 
   const forestModel = useMemo(
     () =>
@@ -180,41 +237,7 @@ export function EvidenceTab({
           {provenance.toolExcerpts.length > 0 && (
             <div className="mt-2.5 space-y-2">
               {provenance.toolExcerpts.map((excerpt) => (
-                <div
-                  key={excerpt.id}
-                  className="rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)]/70 p-2.5 text-[11px]"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="font-semibold text-[var(--text-primary)]">
-                        {excerpt.title ?? excerpt.id}
-                      </div>
-                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-[var(--text-muted)]">
-                        <span className="font-mono">{excerpt.toolName}</span>
-                        {excerpt.section && <span>· {excerpt.section}</span>}
-                        {excerpt.truncated && (
-                          <span className="rounded-full bg-[var(--warn-soft)] px-1.5 py-0.25 font-medium text-[var(--warn)]">
-                            摘录已截断
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                    {excerpt.url && (
-                      <a
-                        href={excerpt.url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex shrink-0 items-center gap-0.5 text-[10px] font-medium text-[var(--accent)] hover:underline"
-                      >
-                        原文
-                        <ExternalLink className="h-2.5 w-2.5" />
-                      </a>
-                    )}
-                  </div>
-                  <p className="mt-1.5 max-h-40 overflow-y-auto whitespace-pre-wrap leading-relaxed text-[var(--text-secondary)]">
-                    {excerpt.text}
-                  </p>
-                </div>
+                <ExcerptCard key={excerpt.id} excerpt={excerpt} />
               ))}
             </div>
           )}
@@ -271,17 +294,36 @@ export function EvidenceTab({
       )}
 
       {aeComparison === null ? (
-        <div className="px-3 py-14 text-center">
-          <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--accent-soft)] text-[var(--accent)]">
-            <BookOpen className="h-5 w-5" />
+        literatureExcerpts.length > 0 ? (
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between px-0.5">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
+                <BookOpen className="h-3.5 w-3.5 text-[var(--accent)]" />
+                <span>已检索来源摘录（{literatureExcerpts.length}）</span>
+              </div>
+              <span className="text-[10px] text-[var(--text-muted)]">
+                非 AE 对比轮次
+              </span>
+            </div>
+            <div className="space-y-2">
+              {literatureExcerpts.map((excerpt) => (
+                <ExcerptCard key={excerpt.id} excerpt={excerpt} />
+              ))}
+            </div>
           </div>
-          <p className="text-[13px] font-semibold text-[var(--text-primary)]">
-            临床安全性证据溯源
-          </p>
-          <p className="mt-1.5 text-[11.5px] leading-relaxed text-[var(--text-muted)]">
-            发起临床不良事件核查后，这里将呈现跨源口径对比表、Wilson 95% 置信区间森林图与冲突解析。点击对话中的任意 PMID / NCT 胶囊也可在此核验逐字引句。
-          </p>
-        </div>
+        ) : (
+          <div className="px-3 py-14 text-center">
+            <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--accent-soft)] text-[var(--accent)]">
+              <BookOpen className="h-5 w-5" />
+            </div>
+            <p className="text-[13px] font-semibold text-[var(--text-primary)]">
+              临床安全性证据溯源
+            </p>
+            <p className="mt-1.5 text-[11.5px] leading-relaxed text-[var(--text-muted)]">
+              发起临床不良事件核查或文献检索后，这里将呈现跨源口径对比表、Wilson 95% 置信区间森林图与原始出处摘录。点击对话中的任意 PMID / NCT / set_id 胶囊也可在此核验原文。
+            </p>
+          </div>
+        )
       ) : (
         <>
           {/* Summary Bento KPI strip */}
@@ -340,7 +382,7 @@ export function EvidenceTab({
                 onClick={() => setDrugFilter("all")}
                 className={cn(
                   "rounded-full px-2.5 py-0.75 font-medium transition",
-                  drugFilter === "all"
+                  activeDrugFilter === "all"
                     ? "bg-[var(--accent)] text-white shadow-2xs"
                     : "bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]",
                 )}
@@ -354,7 +396,7 @@ export function EvidenceTab({
                   onClick={() => setDrugFilter(drug)}
                   className={cn(
                     "rounded-full px-2.5 py-0.75 font-medium transition",
-                    drugFilter === drug
+                    activeDrugFilter === drug
                       ? "bg-[var(--accent)] text-white shadow-2xs"
                       : "bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]",
                   )}
@@ -644,6 +686,33 @@ export function EvidenceTab({
                       </li>
                     ))}
                   </ul>
+                </div>
+              )}
+            </div>
+          )}
+
+          {literatureExcerpts.length > 0 && (
+            <div className="apple-card overflow-hidden rounded-2xl">
+              <button
+                type="button"
+                onClick={() => setSourcesExpanded((v) => !v)}
+                className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs font-semibold text-[var(--text-primary)] transition hover:bg-[var(--bg-subtle)]/60"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <FileSearch className="h-3.5 w-3.5 text-[var(--accent)]" />
+                  原始文献 / 试验 / 说明书来源（{literatureExcerpts.length}）
+                </span>
+                {sourcesExpanded ? (
+                  <ChevronDown className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                ) : (
+                  <ChevronRight className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                )}
+              </button>
+              {sourcesExpanded && (
+                <div className="space-y-2 border-t border-[var(--border-default)] p-3">
+                  {literatureExcerpts.map((excerpt) => (
+                    <ExcerptCard key={excerpt.id} excerpt={excerpt} />
+                  ))}
                 </div>
               )}
             </div>

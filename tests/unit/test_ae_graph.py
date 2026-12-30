@@ -16,13 +16,21 @@ from agent.evidence.models import (
 )
 from agent.graph import build_graph, resume_config
 from agent.mcp_client import MCP_LIT_MODE
-from agent.multi import AE_LIT_PROMPT, AE_REPLAY_GUIDANCE, AE_REPORTER_PROMPT
+from agent.multi import (
+    AE_LIT_PROMPT,
+    AE_LIVE_GUIDANCE,
+    AE_REPLAY_GUIDANCE,
+    AE_REPORTER_PROMPT,
+)
 from agent.state import CriticIssue, Plan, Subtask
 from mcp_servers.lit.models import (
     PubMedArticle,
     PubMedSearchInput,
     PubMedSearchResult,
     TextExcerpt,
+    TrialSearchInput,
+    TrialSearchResult,
+    TrialSummary,
 )
 
 LIT = task("lit", "search_evidence", "get_trial_adverse_events")
@@ -153,6 +161,7 @@ async def test_ae_prompts_reflect_lit_mode(
     for role in ("Planner", "LitResearcher"):
         system = model.received[role][0][0][0].text
         assert (AE_REPLAY_GUIDANCE in system) is (mode == "replay")
+        assert (AE_LIVE_GUIDANCE in system) is (mode == "live")
 
 
 async def test_resumes_older_planned_turn_without_ae_channels(task8_model, ae_tools):
@@ -822,3 +831,303 @@ async def test_label_rate_uses_reported_percent_and_cites_source_without_flaggin
     assert "c80a362c-7ac3-4894-a076-0691e68ef8c1" in row
     assert "NCT03600883" in row
     assert "7%（95% CI 4.2%–11.4%，按报告百分比与 N 计算）" in row
+
+
+async def test_live_non_kras_drug_extracts_pubmed_and_reports_comparison(
+    task8_model, plan_reply, mcp_tool, extraction_reply
+):
+    quote = (
+        "Grade 3 or higher treatment-related adverse events occurred in "
+        "37 (13%) of 278 patients in the pembrolizumab group."
+    )
+
+    @mcp_tool("lit", response_format="content_and_artifact")
+    def search_pubmed(request: dict):
+        """Search PubMed."""
+        structured = PubMedSearchResult(
+            request=PubMedSearchInput(query=request["query"], max_results=5),
+            total_count=1,
+            returned_count=1,
+            results=[
+                PubMedArticle(
+                    pmid="999001",
+                    record_type="journal_article",
+                    title="Pembrolizumab in Metastatic Melanoma (NCT01866319)",
+                    abstract=TextExcerpt.from_text(quote),
+                )
+            ],
+        ).model_dump(mode="json")
+        return quote, {"structured_content": structured}
+
+    search_pubmed.metadata[MCP_LIT_MODE] = "live"
+    model = task8_model(
+        replies={
+            "Planner": [
+                plan_reply(
+                    task("lit", "search_pubmed"),
+                    ae_query={
+                        "drugs": ["pembrolizumab"],
+                        "terms": [],
+                        "indication": "OTHER",
+                        "phase": None,
+                        "severity": "grade_3_or_higher",
+                        "attribution": "treatment_related",
+                    },
+                )
+            ],
+            "LitResearcher": [
+                request(
+                    (
+                        "search_pubmed",
+                        "pm-1",
+                        {"request": {"query": "pembrolizumab melanoma adverse events"}},
+                    )
+                ),
+                AIMessage(content="见 PMID:999001。"),
+            ],
+            "AEExtractor": [
+                extraction_reply(
+                    {
+                        "drug": "pembrolizumab",
+                        "arm": "pembrolizumab group",
+                        "trial": "NCT01866319",
+                        "indication": "OTHER",
+                        "dose": None,
+                        "combination_with": [],
+                        "term": None,
+                        "severity": "grade_3_or_higher",
+                        "attribution": "treatment_related",
+                        "affected": 37,
+                        "at_risk": 278,
+                        "percent": 13,
+                        "quotes": [quote],
+                    }
+                )
+            ],
+            "Reporter": [AIMessage(content="核查完成，见 PMID:999001。")],
+        }
+    )
+    graph = build(model, [search_pubmed])
+    result = await graph.ainvoke(
+        turn("核查 pembrolizumab 在黑色素瘤中的 ≥3 级治疗相关不良事件"),
+        config_for(graph),
+    )
+    lit_system = model.received["LitResearcher"][0][0][0]
+    assert AE_LIVE_GUIDANCE in lit_system.text
+    assert payload(lit_system, "known_trials") == []
+    assert result["ae_comparison"].gaps == []
+    reply = result["messages"][-1].text
+    assert "| pembrolizumab | PMID:999001 |" in reply
+    assert "NCT01866319" in reply
+    assert "37/278" in reply
+
+
+async def test_cross_branch_trial_discovery_enriches_earlier_branch_records(
+    task8_model, plan_reply, mcp_tool
+):
+    flaura_html = (
+        "<table><caption>Table 8. Adverse Reactions Receiving TAGRISSO in FLAURA</caption>"
+        "<thead><tr><th rowspan='2'>Adverse Reaction</th>"
+        "<th colspan='2'>TAGRISSO (N=279)</th></tr>"
+        "<tr><th>All Grades (%)</th><th>Grade ≥3 (%)</th></tr></thead>"
+        "<tr><td>Diarrhea</td><td>58</td><td>2.2</td></tr></table>"
+    )
+
+    @mcp_tool("lit", response_format="content_and_artifact")
+    def get_trial_adverse_events(request: dict):
+        """Fetch trial AE table."""
+        payload_data = {
+            "nct_id": request["nct_id"],
+            "category": "all",
+            "term": request.get("term"),
+            "has_results": True,
+            "adverse_events": {
+                "frequencyThreshold": "5",
+                "timeFrame": None,
+                "description": None,
+                "groups": {
+                    "total_count": 1,
+                    "returned_count": 1,
+                    "results": [
+                        {
+                            "nct_id": request["nct_id"],
+                            "group_id": "EG000",
+                            "title": "Osimertinib 80 mg",
+                            "dose": "80 mg QD",
+                            "deaths_num_affected": None,
+                            "deaths_num_at_risk": None,
+                            "serious_num_affected": 60,
+                            "serious_num_at_risk": 279,
+                            "other_num_affected": 250,
+                            "other_num_at_risk": 279,
+                        }
+                    ],
+                },
+                "serious": {
+                    "total_count": 1,
+                    "matched_count": 1,
+                    "returned_count": 1,
+                    "results": [
+                        {
+                            "nct_id": request["nct_id"],
+                            "term": "Diarrhoea",
+                            "organ_system": "Gastrointestinal",
+                            "source_vocabulary": "MedDRA",
+                            "assessment_type": "SYSTEMATIC_ASSESSMENT",
+                            "stats": {
+                                "total_count": 1,
+                                "returned_count": 1,
+                                "results": [
+                                    {
+                                        "group_id": "EG000",
+                                        "num_affected": 3,
+                                        "num_at_risk": 279,
+                                        "num_events": 3,
+                                    }
+                                ],
+                            },
+                        }
+                    ],
+                },
+                "other": None,
+            },
+        }
+        return "trial", {"structured_content": payload_data}
+
+    @mcp_tool("lit", response_format="content_and_artifact")
+    def get_label_section(request: dict):
+        """Fetch openFDA label section."""
+        payload_data = {
+            "request": request,
+            "total_count": 1,
+            "returned_count": 1,
+            "results": [
+                {
+                    "set_id": "tagrisso-set-id",
+                    "effective_time": "20260101",
+                    "brand_names": ["TAGRISSO"],
+                    "sections": {
+                        "total_count": 1,
+                        "returned_count": 1,
+                        "results": [
+                            {
+                                "status": "present",
+                                "field": "adverse_reactions_table",
+                                "set_id": "tagrisso-set-id",
+                                "content": {
+                                    "total_count": 1,
+                                    "returned_count": 1,
+                                    "results": [
+                                        {
+                                            "text": flaura_html,
+                                            "original_length": len(flaura_html),
+                                            "truncated": False,
+                                        }
+                                    ],
+                                },
+                            }
+                        ],
+                    },
+                }
+            ],
+        }
+        return "label", {"structured_content": payload_data}
+
+    @mcp_tool("lit", response_format="content_and_artifact")
+    def search_trials(request: dict):
+        """Search ClinicalTrials.gov."""
+        structured = TrialSearchResult(
+            request=TrialSearchInput.model_validate(request),
+            total_count=1,
+            returned_count=1,
+            results=[
+                TrialSummary(
+                    nct_id="NCT02296125",
+                    title="AZD9291 Versus Gefitinib in Untreated Advanced NSCLC (FLAURA)",
+                    overall_status="COMPLETED",
+                    conditions={
+                        "total_count": 1,
+                        "returned_count": 1,
+                        "results": ["Carcinoma, Non-Small-Cell Lung"],
+                    },
+                    interventions=None,
+                    phases={
+                        "total_count": 1,
+                        "returned_count": 1,
+                        "results": ["PHASE3"],
+                    },
+                )
+            ],
+        ).model_dump(mode="json")
+        return "trials", {"structured_content": structured}
+
+    tools = [get_trial_adverse_events, get_label_section, search_trials]
+    for tool in tools:
+        tool.metadata[MCP_LIT_MODE] = "live"
+
+    model = task8_model(
+        replies={
+            "Planner": [
+                plan_reply(
+                    task("lit", "get_trial_adverse_events", "get_label_section"),
+                    ae_query={
+                        "drugs": ["osimertinib"],
+                        "terms": ["diarrhea"],
+                        "indication": "NSCLC",
+                        "phase": "PHASE3",
+                        "severity": None,
+                        "attribution": None,
+                    },
+                )
+            ],
+            "LitResearcher": [
+                request(
+                    trial("NCT02296125", term="Diarrhoea"),
+                    (
+                        "get_label_section",
+                        "label-1",
+                        {
+                            "request": {
+                                "drug": "osimertinib",
+                                "fields": ["adverse_reactions_table"],
+                            }
+                        },
+                    ),
+                ),
+                AIMessage(content="查到 NCT02296125 和 tagrisso-set-id。"),
+                request(
+                    (
+                        "search_trials",
+                        "st-1",
+                        {
+                            "request": {
+                                "condition": "NSCLC",
+                                "drug": "osimertinib",
+                                "query": "FLAURA",
+                            }
+                        },
+                    )
+                ),
+                AIMessage(
+                    content="已通过 search_trials 确认 NCT02296125 为 III 期 NSCLC 试验 FLAURA。"
+                ),
+            ],
+            "Reporter": [
+                AIMessage(content="核查完成，见 NCT02296125 和 tagrisso-set-id。")
+            ],
+        }
+    )
+    graph = build(model, tools)
+    result = await graph.ainvoke(
+        turn(
+            "核查 osimertinib 在 FLAURA（NCT02296125）III 期 NSCLC 试验中的腹泻发生率"
+        ),
+        config_for(graph),
+    )
+    assert result["critique_passes"] == 2
+    assert result["ae_comparison"].gaps == []
+    assert len(result["ae_comparison"].matching_ids) == 3
+    reply = result["messages"][-1].text
+    assert "FLAURA / NCT02296125（III 期）" in reply
+    assert "| 现有记录覆盖查询口径。" not in reply
+    assert "现有记录覆盖查询口径。" in reply

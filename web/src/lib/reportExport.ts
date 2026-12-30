@@ -164,5 +164,11 @@ export function buildSessionMarkdownReport(input: ReportExportInput): string {
     sections.push("");
   }
 
+  sections.push("---");
+  sections.push("");
+  sections.push(
+    "> **免责声明（Research Use Only）**：本报告由 PharmaFlow 本地智能体基于公开文献/登记表/说明书及计算化学描述符生成，仅供早期药物研发与科研辅助参考，不构成临床诊疗、用药决策或监管申报依据。",
+  );
+
   return sections.join("\n");
 }

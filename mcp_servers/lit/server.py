@@ -17,7 +17,7 @@ from fastmcp import Context, FastMCP
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from rag.config import CHUNKS_PATH, RagSettings
+from rag.config import CHUNKS_PATH, RagSettings, resolve_chunks_path
 from rag.retrieval import Retriever, load_retriever
 
 from ..transport import run_server
@@ -51,7 +51,7 @@ def _client_from_env() -> httpx.AsyncClient:
 
 
 def _load_retriever_from_env() -> Retriever:
-    corpus_sha256 = sha256(CHUNKS_PATH.read_bytes()).hexdigest()
+    corpus_sha256 = sha256(resolve_chunks_path(CHUNKS_PATH).read_bytes()).hexdigest()
     return load_retriever(RagSettings.from_env(), corpus_sha256)
 
 

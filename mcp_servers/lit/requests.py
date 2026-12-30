@@ -35,6 +35,10 @@ def pubmed_search_url(request: PubMedSearchInput) -> httpx.URL:
     return _pubmed_search_url(request.query, request.max_results)
 
 
+def pubmed_corpus_search_url(query: str, max_results: int = 200) -> httpx.URL:
+    return _pubmed_search_url(query, max_results)
+
+
 def corpus_pubmed_search_url() -> httpx.URL:
     return _pubmed_search_url(
         '"KRAS G12C"[Title/Abstract] AND (sotorasib OR adagrasib OR "AMG 510" OR MRTX849) AND hasabstract',

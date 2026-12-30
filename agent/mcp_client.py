@@ -1,6 +1,7 @@
 """Keep both MCP sessions open for the lifetime of the agent."""
 
 import asyncio
+import logging
 import os
 import sys
 from collections.abc import AsyncIterator, Mapping
@@ -20,7 +21,9 @@ from .config import PROJECT_ROOT, MCPSettings
 MCP_SERVER = "mcp_server"
 MCP_LIT_MODE = "lit_mcp_mode"
 _HTTP_PING_INTERVAL_SECONDS = 5
-_HTTP_PING_TIMEOUT_SECONDS = 3
+_HTTP_PING_TIMEOUT_SECONDS = 10
+_HTTP_PING_MAX_FAILURES = 3
+logger = logging.getLogger(__name__)
 
 
 def lit_env_from_process() -> dict[str, str]:
@@ -32,6 +35,7 @@ def lit_env_from_process() -> dict[str, str]:
             "NCBI_API_KEY",
             "QDRANT_URL",
             "FASTEMBED_CACHE_PATH",
+            "RAG_CHUNKS_PATH",
         )
         if name in os.environ
     }
@@ -66,13 +70,27 @@ def _stdio_connections(lit_env: Mapping[str, str]) -> dict[str, Connection]:
 
 
 async def _watch_http_session(server: str, session: ClientSession) -> None:
+    consecutive_failures = 0
     while True:
         await asyncio.sleep(_HTTP_PING_INTERVAL_SECONDS)
         try:
             async with asyncio.timeout(_HTTP_PING_TIMEOUT_SECONDS):
                 await session.send_ping()
         except (McpError, TimeoutError) as exc:
-            raise RuntimeError(f"{server}-mcp 会话探活失败：{exc!r}") from exc
+            consecutive_failures += 1
+            if consecutive_failures >= _HTTP_PING_MAX_FAILURES:
+                raise RuntimeError(
+                    f"{server}-mcp 会话探活失败（连续 {consecutive_failures} 次）：{exc!r}"
+                ) from exc
+            logger.warning(
+                "%s-mcp 会话探活失败（第 %d/%d 次），稍后重试：%r",
+                server,
+                consecutive_failures,
+                _HTTP_PING_MAX_FAILURES,
+                exc,
+            )
+        else:
+            consecutive_failures = 0
 
 
 @asynccontextmanager

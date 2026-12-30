@@ -13,6 +13,7 @@ from typing import BinaryIO
 
 import docker
 from docker.errors import APIError, DockerException
+from docker.types import Ulimit
 from requests.exceptions import ConnectionError as RequestsConnectionError
 from requests.exceptions import ReadTimeout
 from urllib3.exceptions import ReadTimeoutError
@@ -30,6 +31,14 @@ PIDS_LIMIT = 64
 TIMEOUT_SECONDS = 15
 STDOUT_BYTES = 16 * 1024
 STDERR_BYTES = 8 * 1024
+MAX_FILE_BYTES = 16 * 1024 * 1024
+SANDBOX_TMPFS: dict[str, str] = {
+    "/tmp": "rw,noexec,nosuid,size=32m,mode=1777",
+    "/var/tmp": "rw,noexec,nosuid,size=16m,mode=1777",
+    "/home/sandbox": "rw,noexec,nosuid,size=16m,uid=10001,gid=10001,mode=0700",
+    "/work/.matplotlib": "rw,noexec,nosuid,size=32m,uid=10001,gid=10001,mode=0700",
+}
+SANDBOX_ULIMITS = [Ulimit(name="fsize", soft=MAX_FILE_BYTES, hard=MAX_FILE_BYTES)]
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,6 +114,12 @@ def timed(stage: str, tool_call_id: str) -> Iterator[None]:
         )
 
 
+def sandbox_image() -> str:
+    """Resolve the sandbox container image name, defaulting to the local tag."""
+    configured = os.getenv("SANDBOX_IMAGE", "").strip()
+    return configured if configured else IMAGE
+
+
 def execute_python(request: RunPythonRequest, tool_call_id: str) -> PythonExecution:
     with ExitStack() as resources:
         incoming = resources.enter_context(TemporaryFile())
@@ -114,7 +129,7 @@ def execute_python(request: RunPythonRequest, tool_call_id: str) -> PythonExecut
         with timed("create", tool_call_id):
             # Retain the ID directly from create so cleanup does not depend on inspect.
             container_id = api.create_container(
-                IMAGE,
+                sandbox_image(),
                 user="10001:10001",
                 use_config_proxy=False,
                 host_config=api.create_host_config(
@@ -126,6 +141,8 @@ def execute_python(request: RunPythonRequest, tool_call_id: str) -> PythonExecut
                     pids_limit=PIDS_LIMIT,
                     cap_drop=["ALL"],
                     security_opt=["no-new-privileges"],
+                    tmpfs=SANDBOX_TMPFS,
+                    ulimits=SANDBOX_ULIMITS,
                 ),
             )["Id"]
         try:

@@ -6,7 +6,14 @@ import docker
 import pytest
 from docker.errors import NotFound
 
-from sandbox.executor import MEMORY_BYTES, PIDS_LIMIT, TIMEOUT_SECONDS, execute_python
+from sandbox.executor import (
+    MAX_FILE_BYTES,
+    MEMORY_BYTES,
+    PIDS_LIMIT,
+    SANDBOX_TMPFS,
+    TIMEOUT_SECONDS,
+    execute_python,
+)
 from sandbox.models import RunPythonRequest
 
 pytestmark = pytest.mark.docker
@@ -157,3 +164,40 @@ plt.savefig("/work/output/example.png")
     assert limits["CapDrop"] == ["ALL"]
     assert limits["SecurityOpt"] == ["no-new-privileges"]
     assert limits["CpuQuota"] == limits["CpuPeriod"] == 100_000
+    assert limits["Tmpfs"] == SANDBOX_TMPFS
+    assert limits["Ulimits"] == [
+        {"Name": "fsize", "Soft": MAX_FILE_BYTES, "Hard": MAX_FILE_BYTES}
+    ]
+
+
+def test_disk_write_limits_block_tmp_fill_and_oversized_files(sandbox_run):
+    run, _ = sandbox_run
+    result = run("""\
+import errno
+import os
+from pathlib import Path
+
+try:
+    for idx in range(4):
+        with open(f"/tmp/fill-{idx}.bin", "wb") as handle:
+            for _ in range(10):
+                handle.write(b"x" * (1024 * 1024))
+    raise AssertionError("/tmp tmpfs limit did not apply")
+except OSError as exc:
+    assert exc.errno == errno.ENOSPC, exc
+
+oversized = Path("/work/output/oversized.bin")
+try:
+    with open(oversized, "wb") as handle:
+        for _ in range(20):
+            handle.write(b"x" * (1024 * 1024))
+    raise AssertionError("fsize ulimit did not apply")
+except OSError as exc:
+    assert exc.errno == errno.EFBIG, exc
+finally:
+    if oversized.exists():
+        os.unlink(oversized)
+print("disk-limited")
+""")
+    assert result.error is None, result.stderr
+    assert result.stdout.strip() == "disk-limited"

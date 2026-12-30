@@ -58,10 +58,15 @@ _TRAILING_SCOPE = re.compile(r"\b(?:had|were|was|experienced|developed|reported)
 _PERCENTAGE = re.compile(r"\d+(?:[.·]\d+)?\s*%")
 _PRECEDES_OUTCOME_RATE = re.compile(r"\b(?:in|for|among)\s*$")
 _COORDINATED_GRADES = re.compile(r"\s*\([^()]*\d[^()]*\)\s*,?\s+and\s+")
-_POPULATION = {
-    "NSCLC": re.compile(r"\b(?:nsclcs?|non[- ]small[- ]cell lung cancers?)\b"),
-    "CRC": re.compile(r"\b(?:m?crc|colorectal (?:cancers?|adenocarcinoma))\b"),
-    "PDAC": re.compile(r"\b(?:pdac|pancreatic ductal adenocarcinoma)\b"),
+POPULATIONS = {
+    "NSCLC": re.compile(
+        r"\b(?:nsclcs?|non[- ]small[- ]cell lung (?:cancers?|carcinomas?)"
+        r"|carcinoma,\s*non[- ]small[- ]cell lung)\b"
+    ),
+    "CRC": re.compile(
+        r"\b(?:m?crc|colorectal (?:cancers?|carcinomas?|adenocarcinomas?|neoplasms?))\b"
+    ),
+    "PDAC": re.compile(r"\b(?:pdac|pancreatic ductal adenocarcinomas?)\b"),
     "SOLID_TUMORS": re.compile(r"\bsolid tumou?rs?\b"),
 }
 
@@ -208,10 +213,12 @@ def scope_error(
         return None
     for text in (" ".join(fragments), normalize_spelling(document.partition("\n")[0])):
         populations = {
-            name for name, pattern in _POPULATION.items() if pattern.search(text)
+            name for name, pattern in POPULATIONS.items() if pattern.search(text)
         }
         if populations:
             if populations == {record.indication}:
                 return None
-            break
+            return f"indication={record.indication}"
+    if record.indication == "OTHER":
+        return None
     return f"indication={record.indication}"

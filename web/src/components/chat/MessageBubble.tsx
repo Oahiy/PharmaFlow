@@ -1,9 +1,11 @@
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
   Code2,
+  Copy,
   Database,
   FileSearch,
   Sparkles,
@@ -13,6 +15,8 @@ import {
   Children,
   cloneElement,
   isValidElement,
+  useEffect,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -142,6 +146,30 @@ export function UserMessageBubble({ content }: { content: string }) {
   );
 }
 
+async function copyTextToClipboard(value: string): Promise<boolean> {
+  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(value);
+      return true;
+    } catch {
+      // Fall through to legacy textarea copy when clipboard API is blocked on non-HTTPS origins.
+    }
+  }
+  if (typeof document === "undefined") {
+    return false;
+  }
+  const textarea = document.createElement("textarea");
+  textarea.value = value;
+  textarea.setAttribute("readonly", "");
+  textarea.style.position = "fixed";
+  textarea.style.opacity = "0";
+  document.body.appendChild(textarea);
+  textarea.select();
+  const ok = document.execCommand("copy");
+  document.body.removeChild(textarea);
+  return ok;
+}
+
 export function AssistantMessageBubble({
   text,
   streaming = false,
@@ -151,15 +179,74 @@ export function AssistantMessageBubble({
   streaming?: boolean;
   onSelectCitation: (citationId: string) => void;
 }) {
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+      }
+    };
+  }, []);
+
+  const handleCopy = async () => {
+    if (!text.trim()) {
+      return;
+    }
+    const ok = await copyTextToClipboard(text);
+    if (!ok) {
+      return;
+    }
+    setCopied(true);
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+    }
+    timerRef.current = window.setTimeout(() => {
+      setCopied(false);
+      timerRef.current = null;
+    }, 1500);
+  };
+
   return (
     <div className="flex items-start gap-3">
       <div className="mt-0.5 flex h-7.5 w-7.5 shrink-0 items-center justify-center rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-surface)] text-[var(--accent)] shadow-2xs">
         <Sparkles className="h-3.5 w-3.5" />
       </div>
-      <div className="apple-card min-w-0 flex-1 rounded-[20px] rounded-tl-[6px] px-4.5 py-3.5">
-        <MarkdownReply text={text} onSelectCitation={onSelectCitation} />
-        {streaming && (
-          <span className="ml-1 inline-block h-3.5 w-1.5 animate-pulse rounded-full bg-[var(--accent)] align-middle" />
+      <div className="min-w-0 flex-1">
+        <div className="apple-card rounded-[20px] rounded-tl-[6px] px-4.5 py-3.5">
+          <MarkdownReply text={text} onSelectCitation={onSelectCitation} />
+          {streaming && (
+            <span className="ml-1 inline-block h-3.5 w-1.5 animate-pulse rounded-full bg-[var(--accent)] align-middle" />
+          )}
+        </div>
+        {!streaming && text.trim().length > 0 && (
+          <div className="mt-1.5 flex items-center gap-1 pl-1">
+            <button
+              type="button"
+              onClick={() => void handleCopy()}
+              title={copied ? "已复制全文" : "复制回复全文 (Markdown)"}
+              aria-label={copied ? "已复制全文" : "复制回复全文"}
+              className={cn(
+                "inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition active:scale-95",
+                copied
+                  ? "bg-[var(--chem-soft)] text-[var(--chem)]"
+                  : "text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]",
+              )}
+            >
+              {copied ? (
+                <>
+                  <Check className="h-3 w-3 text-[var(--chem-vivid)]" />
+                  <span>已复制</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3 w-3" />
+                  <span>复制</span>
+                </>
+              )}
+            </button>
+          </div>
         )}
       </div>
     </div>

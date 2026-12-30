@@ -9,6 +9,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
 
 import { ChatPane } from "./components/chat/ChatPane.tsx";
+import { ErrorBoundary } from "./components/layout/ErrorBoundary.tsx";
 import { TopBar } from "./components/layout/TopBar.tsx";
 import { Sidebar, type SidebarTab } from "./components/sidebar/Sidebar.tsx";
 import {
@@ -612,9 +613,11 @@ function WorkbenchShell() {
 
 export function App() {
   return (
-    <QueryClientProvider client={queryClient}>
-      <WorkbenchShell />
-    </QueryClientProvider>
+    <ErrorBoundary>
+      <QueryClientProvider client={queryClient}>
+        <WorkbenchShell />
+      </QueryClientProvider>
+    </ErrorBoundary>
   );
 }
 

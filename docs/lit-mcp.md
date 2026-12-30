@@ -19,6 +19,7 @@ stdio 客户端启动子进程时，在 `env` 中显式传入配置。服务在�
 | `NCBI_API_KEY` | 空 | 可选的 PubMed API key。录制命令要求此变量为空或未设置。 |
 | `QDRANT_URL` | `http://127.0.0.1:6333` | `kras_evidence` 所在的 Qdrant HTTP 地址。 |
 | `FASTEMBED_CACHE_PATH` | `.cache/fastembed` | 三个检索模型的缓存目录。相对路径以项目根目录为基准。 |
+| `RAG_CHUNKS_PATH` | `data/corpus/chunks.jsonl` | 检索语料 JSONL 路径，可指向 `rag.ingest` 构建的自定义靶点语料。 |
 
 ## 录制
 
@@ -97,6 +98,22 @@ lit-mcp 在同一个工作线程顺序从缓存加载 dense、BM25 和重排模�
 
 2026-11-27 的本地验收确认 `qdrant/qdrant:v1.20.0` 提供 `/usr/bin/bash`，Compose 健康检查通过。索引包含 437 个点，`bm25_avg_len` 为 `106.98627002288329`。在 macOS 上使用本地模型缓存跑集成测试，日志记录 14 次 stdio 启动，耗时为 0.777–0.842 秒，中位数 0.788 秒。39 项集成测试在 24.34 秒内全部通过。
 
+## 自定义靶点语料（`rag.ingest`）
+
+除内置的 KRAS G12C 语料外，本地自托管部署可用 `rag.ingest` 在线拉取任意靶点或药物的 PubMed 摘要、ClinicalTrials.gov 不良事件表与 openFDA 说明书并生成兼容的 `chunks.jsonl`，再通过 `RAG_CHUNKS_PATH` 重建 Qdrant 索引：
+
+```sh
+uv run python -m rag.ingest \
+  --query '"EGFR"[Title/Abstract] AND "osimertinib"[Title/Abstract]' \
+  --drug osimertinib \
+  --nct NCT02296125 \
+  --output data/corpus/egfr_chunks.jsonl
+
+RAG_CHUNKS_PATH=data/corpus/egfr_chunks.jsonl uv run python -m rag.index
+```
+
+启动 `lit-mcp` 时传入相同的 `RAG_CHUNKS_PATH`，启动校验会按该文件的 SHA-256 与条数核对 Qdrant collection。未指定时继续使用默认的 `data/corpus/chunks.jsonl`。
+
 ## 工具契约与裁剪
 
 五个工具都接受单个 `request`。上游列表响应返回原始查询条件 `request`、上游总数 `total_count`、实际返回数 `returned_count` 和 `results`。成功的零结果使用计数 0 和空列表。HTTP、回放未命中或响应校验错误会传给调用方。
@@ -106,7 +123,7 @@ lit-mcp 在同一个工作线程顺序从缓存加载 dense、BM25 和重排模�
 | `search_pubmed` | ESearch 默认查 5 条，上限 10 条，按相关性排序。合并 EFetch 摘要，保留 PMID、标题及期刊论文或图书条目类型，输出顺序与 ESearch 一致。 | 改检索式、`retmax`、排序或所取 PMID。 |
 | `search_trials` | 按疾病、可选药物、分期及关键词检索。默认 5 条，上限 10 条。每条保留 NCT 号、标题、状态和最多各 20 项的疾病、干预和分期。 | 改条件、分页参数或上游 `fields`。 |
 | `get_trial_adverse_events` | 保留源数据的严重／其他口径、`frequencyThreshold`、`timeFrame` 和报告说明。`term` 在截断前按规范化的术语子串筛选，根据常见医学词缀统一英美拼写（如 Dyspnea 与 Dyspnoea），兼容 increased/decreased 语序。结果保留源术语原文。每类按原顺序最多返回 50 行，`returned_count < matched_count` 表示本次匹配结果被截断。保留所有组及各组报告的分母、计数和标准化剂量 `dose`。人数缺失为 `null`。`has_results=false` 时 `adverse_events=null`。 | 改 NCT 号或上游 `fields`。本地选择 `category`、`term` 或调整行数沿用同一份录制。 |
-| `get_label_section` | 用精确通用名匹配，按生效日期降序取第一份，同日沿用上游排序。保留 `set_id`、`effective_time` 和请求的章节。普通章节最多取 5 段；缺失章节返回 `status=missing` 与 `content=null`。 | 改药名、上游排序或 `limit`。选择其他本地支持的章节沿用同一份录制。 |
+| `get_label_section` | 用精确通用名匹配，按生效日期降序取第一份，同日沿用上游排序。保留 `set_id`、`effective_time`、`brand_names`（来自 `openfda.brand_name`，供下游表格解析匹配商品名列头）和请求的章节。普通章节最多取 5 段；缺失章节返回 `status=missing` 与 `content=null`。 | 改药名、上游排序或 `limit`。选择其他本地支持的章节沿用同一份录制。 |
 
 PubMed 摘要、试验时间范围和说明书普通章节文本最多返回 4,000 个字符，附 `truncated` 和 `original_length`。`adverse_reactions_table` 的所有 HTML 块原样返回，带原始长度与 `truncated=false`，方便 Task 9 解析完整表格。修改本地文本长度或列表裁剪规则可复用录制文件。
 

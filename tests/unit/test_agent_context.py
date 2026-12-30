@@ -28,27 +28,35 @@ def test_compression_defaults_and_summary_model_validation(mode, monkeypatch):
         "LLM_API_KEY": "test",
     }.items():
         monkeypatch.setenv(name, value)
-    if mode == "multi":
-        with pytest.raises(ValidationError, match="LLM_CHEAP_MODEL"):
-            AgentSettings.from_env()
-        monkeypatch.setenv("LLM_CHEAP_MODEL", "deepseek-flash")
     settings = AgentSettings.from_env()
     assert settings.graph.mode == mode
     assert not settings.graph.trim_tool_fields and not settings.graph.summarize_history
     assert settings.graph.structured_worker_results
     assert settings.summary_llm is None
     if mode == "multi":
-        assert settings.extraction_llm.model == "deepseek-flash"
-        monkeypatch.delenv("LLM_CHEAP_MODEL")
+        assert settings.extraction_llm == settings.llm
+        assert settings.extraction_llm.model == "deepseek-v4-pro"
+    else:
+        assert settings.extraction_llm is None
+
+    monkeypatch.setenv("LLM_CHEAP_MODEL", "")
     monkeypatch.setenv("AGENT_SUMMARIZE_HISTORY", "true")
-    with pytest.raises(ValidationError, match="LLM_CHEAP_MODEL"):
+    fallback_summary = AgentSettings.from_env()
+    assert fallback_summary.summary_llm == fallback_summary.llm
+    assert fallback_summary.summary_llm.model == "deepseek-v4-pro"
+
+    monkeypatch.setenv("LLM_CHEAP_MODEL", "   ")
+    with pytest.raises(ValidationError, match="cheap_model"):
         AgentSettings.from_env()
+
     monkeypatch.setenv("LLM_CHEAP_MODEL", "deepseek-flash")
     settings = AgentSettings.from_env()
     assert settings.summary_llm.model == "deepseek-flash"
     assert settings.summary_llm.base_url == settings.llm.base_url
     assert settings.summary_llm.api_key == settings.llm.api_key
     assert settings.summary_llm.thinking_disabled
+    if mode == "multi":
+        assert settings.extraction_llm.model == "deepseek-flash"
 
 
 @pytest.mark.parametrize("summarize", [False, True])

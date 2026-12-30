@@ -45,6 +45,11 @@ def api_revision() -> str | None:
     return None
 
 
+def _optional_env(name: str) -> str | None:
+    value = os.getenv(name)
+    return None if value is None or value == "" else value
+
+
 class _ExtractionModelEnv(BaseModel):
     name: CheapModelName = Field(validation_alias="LLM_CHEAP_MODEL")
 
@@ -81,9 +86,10 @@ class LLMSettings(BaseModel):
 
     @classmethod
     def extraction_from_env(cls) -> Self:
-        extraction = _ExtractionModelEnv.model_validate(
-            {"LLM_CHEAP_MODEL": os.getenv("LLM_CHEAP_MODEL")}
-        )
+        raw = _optional_env("LLM_CHEAP_MODEL")
+        if raw is None:
+            return cls.from_env()
+        extraction = _ExtractionModelEnv.model_validate({"LLM_CHEAP_MODEL": raw})
         return cls.from_env().for_extraction(extraction.name)
 
 
@@ -149,28 +155,20 @@ class AgentSettings(DatabaseSettings):
     graph: GraphSettings = Field(default_factory=GraphSettings)
     cheap_model: CheapModelName | None = None
 
-    @model_validator(mode="after")
-    def require_cheap_model(self) -> Self:
-        if (
-            self.graph.mode == "multi" or self.graph.summarize_history
-        ) and self.cheap_model is None:
-            raise ValueError(
-                "使用多智能体模式或开启 AGENT_SUMMARIZE_HISTORY 时必须设置 LLM_CHEAP_MODEL。"
-            )
-        return self
-
     @property
     def summary_llm(self) -> LLMSettings | None:
         if not self.graph.summarize_history:
             return None
-        assert self.cheap_model is not None
+        if self.cheap_model is None:
+            return self.llm
         return self.llm.model_copy(update={"model": self.cheap_model})
 
     @property
     def extraction_llm(self) -> LLMSettings | None:
         if self.graph.mode != "multi":
             return None
-        assert self.cheap_model is not None
+        if self.cheap_model is None:
+            return self.llm
         return self.llm.for_extraction(self.cheap_model)
 
     @classmethod
@@ -180,6 +178,6 @@ class AgentSettings(DatabaseSettings):
                 "database_url": os.getenv("DATABASE_URL"),
                 "llm": LLMSettings.from_env(),
                 "graph": GraphSettings.from_env() if graph is None else graph,
-                "cheap_model": os.getenv("LLM_CHEAP_MODEL"),
+                "cheap_model": _optional_env("LLM_CHEAP_MODEL"),
             }
         )

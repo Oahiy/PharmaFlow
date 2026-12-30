@@ -610,3 +610,70 @@ async def test_multi_sse_emits_critic_retry_event_when_citation_is_unverified(
         assert critic_events[1]["will_retry"] is False
         assert critic_events[1]["issues"] == []
         assert trace[-1][0] == "done"
+
+
+async def test_thread_preserves_previous_ae_comparison_after_followup_turn(
+    task8_model, plan_reply, ae_tools, annotated_pubmed_record, extraction_reply
+):
+    expected_record, raw = annotated_pubmed_record("36764316")
+    store = InMemoryStore()
+    model = task8_model(
+        replies={
+            "Planner": [
+                plan_reply(
+                    task("lit", "search_evidence"),
+                    ae_query=SOTORASIB_QUERY,
+                ),
+                plan_reply(),
+            ],
+            "LitResearcher": [
+                tool_request(
+                    (
+                        "search_evidence",
+                        "paper-1",
+                        {"request": {"query": "36764316"}},
+                    )
+                ),
+                AIMessage(content="见 PMID:36764316。"),
+            ],
+            "AEExtractor": [extraction_reply(raw)],
+            "Reporter": [
+                AIMessage(content="sotorasib ≥3 级 TRAE 为 56/169。"),
+                AIMessage(content="上述差异主要来自归因与分级口径不同。"),
+            ],
+        }
+    )
+    graph = build_graph(
+        model,
+        ae_tools,
+        InMemorySaver(),
+        settings=GraphSettings(mode="multi"),
+        extraction_model=model,
+        store=store,
+    )
+    app = build_workbench_app(graph)
+    thread_id = uuid4()
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        first = sse_events(
+            await client.post(
+                f"/api/threads/{thread_id}/runs",
+                json={"message": "核查 sotorasib 三期 ≥3 级 TRAE"},
+            )
+        )
+        assert first[-1][0] == "done"
+        followup = sse_events(
+            await client.post(
+                f"/api/threads/{thread_id}/runs",
+                json={"message": "能再解释一下为什么口径不同吗？"},
+            )
+        )
+        assert followup[-1][0] == "done"
+        state = (
+            (await client.get(f"/api/threads/{thread_id}")).raise_for_status().json()
+        )
+        assert state["ae_comparison"] is not None
+        assert len(state["ae_comparison"]["records"]) == 1
+        assert state["ae_comparison"]["records"][0]["quote"] == expected_record.quote

@@ -1,14 +1,11 @@
 import json
 from contextlib import aclosing
-from functools import partial
-from pathlib import Path
 from uuid import UUID, uuid4
 
 import httpx
 import pytest
 from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import InMemorySaver
-from streamlit.testing.v1 import AppTest
 from test_multi_graph import config_for, request, task, turn
 
 from agent.config import GraphSettings
@@ -19,8 +16,6 @@ from api.streaming import stream_run
 from sandbox import artifacts
 from sandbox.executor import PythonExecution
 from sandbox.tool import create_run_python_tool
-
-APP = Path(__file__).resolve().parents[2] / "ui" / "app.py"
 
 
 async def frames(graph, thread, message):
@@ -265,27 +260,3 @@ async def test_completed_first_turn_chart_renders_after_second_turn_resets_resul
         for message in history["messages"]
         if message["role"] == "human"
     ] == ["画一张图", "继续对话"]
-
-    requested = []
-
-    def api(request):
-        path = request.url.path
-        requested.append(path)
-        if path == url:
-            return httpx.Response(200, json=history)
-        assert path == artifact_url
-        return httpx.Response(
-            200, content=contents, headers={"content-type": "image/png"}
-        )
-
-    monkeypatch.setattr(
-        httpx, "Client", partial(httpx.Client, transport=httpx.MockTransport(api))
-    )
-    page = AppTest.from_file(str(APP))
-    page.query_params["thread_id"] = thread
-    page.run()
-    assert not page.exception
-    assert requested == [url, artifact_url]
-    (image,) = page.image
-    assert image.captions == ["first-turn.png"]
-    assert image.value[0]

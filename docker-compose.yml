@@ -37,6 +37,7 @@ services:
       QDRANT_URL: http://qdrant:6333
       FASTEMBED_CACHE_PATH: /opt/fastembed_cache
       NCBI_API_KEY: ${NCBI_API_KEY:-}
+      RAG_CHUNKS_PATH: ${RAG_CHUNKS_PATH:-}
     depends_on:
       qdrant:
         condition: service_healthy
@@ -82,14 +83,15 @@ services:
       LLM_BASE_URL: ${LLM_BASE_URL:-https://api.deepseek.com}
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_MODEL: ${LLM_MODEL:-deepseek-v4-pro}
-      LLM_CHEAP_MODEL: ${LLM_CHEAP_MODEL:-deepseek-flash}
+      LLM_CHEAP_MODEL: ${LLM_CHEAP_MODEL:-}
       LLM_DISABLE_THINKING: ${LLM_DISABLE_THINKING:-false}
       LANGFUSE_BASE_URL: ${LANGFUSE_BASE_URL:-https://cloud.langfuse.com}
       LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
       LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
-      LANGFUSE_TRACING_ENABLED: ${LANGFUSE_TRACING_ENABLED:-true}
+      LANGFUSE_TRACING_ENABLED: ${LANGFUSE_TRACING_ENABLED:-}
       LANGFUSE_RELEASE: ${LANGFUSE_RELEASE:-}
       LANGFUSE_PROJECT_URL: ${LANGFUSE_PROJECT_URL:-}
+      SANDBOX_IMAGE: ${SANDBOX_IMAGE:-}
     depends_on:
       postgres:
         condition: service_healthy

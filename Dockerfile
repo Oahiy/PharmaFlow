@@ -37,9 +37,3 @@ COPY sandbox/ ./sandbox/
 COPY skills/ ./skills/
 COPY data/candidates.csv ./data/
 CMD ["python", "-m", "api.serve", "--host", "0.0.0.0"]
-
-FROM dependencies AS ui
-COPY mcp_servers/__init__.py ./mcp_servers/
-COPY mcp_servers/chem/__init__.py mcp_servers/chem/models.py ./mcp_servers/chem/
-COPY ui/ ./ui/
-CMD ["python", "-m", "streamlit", "run", "ui/app.py", "--server.address=0.0.0.0", "--server.port=8501", "--server.headless=true"]

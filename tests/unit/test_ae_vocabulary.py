@@ -2,7 +2,17 @@ import pytest
 from pydantic import ValidationError
 
 from agent.evidence.models import AEEvidence, AEQuery
-from agent.evidence.registry import find_trial
+from agent.evidence.registry import (
+    TrialContext,
+    caption_trial_name,
+    find_trial,
+    infer_phase,
+    infer_trial_indication,
+    lookup_trial,
+    phase_from_list,
+    trial_acronyms_from_pubmed,
+    trial_acronyms_from_title,
+)
 from mcp_servers.lit.vocabulary import (
     canonical_drug,
     drugs_in,
@@ -33,6 +43,14 @@ def test_drugs_in_matches_aliases_as_words():
         "sotorasib",
         "adagrasib",
     ]
+
+
+def test_drugs_in_matches_arbitrary_candidate_drugs():
+    assert drugs_in(
+        "Osimertinib 80 mg QD versus Trastuzumab-deruxtecan",
+        ["osimertinib", "trastuzumab deruxtecan"],
+    ) == {"osimertinib", "trastuzumab deruxtecan"}
+    assert drugs_in("Osimertinibx and ---", ["osimertinib", "---"]) == set()
 
 
 @pytest.mark.parametrize(
@@ -189,3 +207,79 @@ def test_evidence_id_and_rate(evidence_fields):
     assert AEEvidence.model_validate(original.model_dump()) == original
     percent_only = AEEvidence.model_validate(evidence_fields | {"affected": None})
     assert percent_only.rate == 0.33
+
+
+def test_phase_and_indication_inference():
+    assert phase_from_list(["PHASE3"]) == "PHASE3"
+    assert phase_from_list(["PHASE1", "PHASE2"]) == "PHASE1_PHASE2"
+    assert phase_from_list(["PHASE2", "PHASE3"]) is None
+    assert phase_from_list(["EARLY_PHASE1"]) is None
+    assert infer_phase("In this double-blind, phase 3 trial") == "PHASE3"
+    assert infer_phase("A randomized phase-III study") == "PHASE3"
+    assert infer_phase("A phase Ib/II open-label trial") == "PHASE1_PHASE2"
+    assert infer_phase("An adaptive phase 2/3 trial") is None
+    assert infer_phase("Earlier phase 2 results led to a phase 3 trial") is None
+    assert (
+        infer_trial_indication(
+            ["Carcinoma, Non-Small-Cell Lung", "Neoplasm Metastasis"],
+            "Study of Drug X",
+        )
+        == "NSCLC"
+    )
+    assert (
+        infer_trial_indication(
+            ["Lung Neoplasms"],
+            "Osimertinib in Untreated Non-Small Cell Lung Cancer (FLAURA)",
+        )
+        == "NSCLC"
+    )
+    assert (
+        infer_trial_indication(
+            ["Melanoma"], "Pembrolizumab in Advanced Melanoma (KEYNOTE-006)"
+        )
+        == "OTHER"
+    )
+    assert infer_trial_indication(["NSCLC", "CRC"], "Basket trial") is None
+
+
+def test_trial_acronym_and_dynamic_lookup():
+    assert trial_acronyms_from_title(
+        "AZD9291 Versus Gefitinib in Non-Small Cell Lung Cancer (FLAURA)"
+    ) == ["FLAURA"]
+    assert trial_acronyms_from_title(
+        "A Clinical Study of Calderasib in NSCLC (MK-1084-007/KANDLELIT-007)"
+    ) == ["MK-1084-007", "KANDLELIT-007"]
+    assert trial_acronyms_from_pubmed(
+        "Osimertinib in Untreated EGFR-Mutated NSCLC\n"
+        "(Funded by AstraZeneca; FLAURA ClinicalTrials.gov number, NCT02296125.)",
+        "NCT02296125",
+        exclude=("osimertinib", "tagrisso"),
+    ) == ["FLAURA"]
+    assert (
+        caption_trial_name(
+            "Table 8. Adverse Reactions Occurring in ≥10% of Patients Receiving TAGRISSO in FLAURA",
+            exclude=("osimertinib", "tagrisso"),
+        )
+        == "FLAURA"
+    )
+    assert (
+        caption_trial_name(
+            "Table 12. Adverse Reactions Occurring in ≥10% of Patients Receiving TAGRISSO in AURA3",
+            exclude=("osimertinib", "tagrisso"),
+        )
+        == "AURA3"
+    )
+    assert (
+        caption_trial_name(
+            "Table 4. Adverse Reactions in EGFR-Mutated NSCLC",
+            exclude=("osimertinib", "tagrisso"),
+        )
+        == "Table 4"
+    )
+    flaura = TrialContext(
+        nct_id="NCT02296125", name="FLAURA", phase="PHASE3", indication="NSCLC"
+    )
+    assert lookup_trial("Receiving TAGRISSO in FLAURA", [flaura]) == flaura
+    assert lookup_trial("Receiving TAGRISSO in FLAURA2", [flaura]) is None
+    assert lookup_trial("Receiving TAGRISSO in FLAURA-2", [flaura]) is None
+    assert lookup_trial("Receiving TAGRISSO in AURA3", [flaura]) is None

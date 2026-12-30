@@ -125,9 +125,11 @@ export function useWorkbenchStream({
         if (terminal === "interrupt") {
           callbacksRef.current.onInterrupt?.(threadId);
         }
+        const threadQueryState = queryClient.getQueryState(["thread", threadId]);
         if (
           terminal === "done" &&
-          controllersRef.current.get(threadId) === controller
+          controllersRef.current.get(threadId) === controller &&
+          threadQueryState?.status !== "error"
         ) {
           setRunsByThread((prev) => {
             if (!(threadId in prev)) {

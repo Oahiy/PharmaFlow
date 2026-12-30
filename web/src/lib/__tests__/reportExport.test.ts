@@ -127,5 +127,6 @@ describe("buildSessionMarkdownReport", () => {
     assert.ok(md.includes("| 人工编辑后批准 | `CCO` |"));
     assert.ok(md.includes("## 附录 C：候选分子筛选概览"));
     assert.ok(md.includes("`upload_derived_xyz`"));
+    assert.ok(md.includes("Research Use Only"));
   });
 });

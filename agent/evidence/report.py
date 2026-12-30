@@ -71,12 +71,37 @@ _TABLE_COLUMNS = (
 _NOT_REPORTED = "未报告"
 
 
-def _relevant_pair(pair: PairFinding, matches: set[str]) -> bool:
-    return (
-        pair.verdict == "conflict"
-        or pair.left_id in matches
-        or pair.right_id in matches
+def _primary_difference(pair: PairFinding, matches: set[str]) -> bool:
+    left_in, right_in = pair.left_id in matches, pair.right_id in matches
+    return (left_in and right_in) or (
+        (left_in or right_in) and "trial" not in pair.reasons
     )
+
+
+def _partition_pairs(
+    pairs: Iterable[PairFinding], matches: set[str]
+) -> tuple[list[PairFinding], int, int]:
+    """Select visible pairs and count collapsed cross-trial and out-of-scope pairs."""
+    relevant = [pair for pair in pairs if pair.verdict != "consistent"]
+    has_primary = any(
+        pair.verdict == "not_comparable" and _primary_difference(pair, matches)
+        for pair in relevant
+    )
+    visible: list[PairFinding] = []
+    collapsed_cross_trial = 0
+    both_outside = 0
+    for pair in relevant:
+        if pair.verdict == "conflict":
+            visible.append(pair)
+            continue
+        if pair.left_id not in matches and pair.right_id not in matches:
+            both_outside += 1
+            continue
+        if has_primary and not _primary_difference(pair, matches):
+            collapsed_cross_trial += 1
+            continue
+        visible.append(pair)
+    return visible, collapsed_cross_trial, both_outside
 
 
 def comparison_data(comparison: AEComparison) -> dict[str, JsonValue]:
@@ -92,11 +117,8 @@ def comparison_data(comparison: AEComparison) -> dict[str, JsonValue]:
         for record in comparison.records
     ]
     matches = set(comparison.matching_ids)
-    output["pairs"] = [
-        pair.model_dump(mode="json")
-        for pair in comparison.pairs
-        if _relevant_pair(pair, matches)
-    ]
+    visible, _, _ = _partition_pairs(comparison.pairs, matches)
+    output["pairs"] = [pair.model_dump(mode="json") for pair in visible]
     return output
 
 
@@ -194,13 +216,10 @@ def render_ae_report(
     ]
 
     conflicts, differences = [], []
-    other_differences = 0
-    for pair in comparison.pairs:
-        if pair.verdict == "consistent":
-            continue
-        if not _relevant_pair(pair, matches):
-            other_differences += 1
-            continue
+    visible_pairs, collapsed_cross_trial, other_differences = _partition_pairs(
+        comparison.pairs, matches
+    )
+    for pair in visible_pairs:
         left, right = records[pair.left_id], records[pair.right_id]
         event = "汇总" if pair.term_key is None else pair.term_key
         pair_text = (
@@ -223,6 +242,10 @@ def render_ae_report(
                 for dimension in pair.reasons
             )
             differences.append(f"{pair_text}。差异包括{dims}。")
+    if collapsed_cross_trial:
+        differences.append(
+            f"- 另有 {collapsed_cross_trial} 对跨试验且含查询口径外记录的对比未逐条展开。"
+        )
     if other_differences:
         differences.append(f"- 另有 {other_differences} 对记录的双方均超出查询口径。")
 
@@ -240,15 +263,25 @@ def render_ae_report(
     for gap in comparison.gaps:
         event = "汇总" if gap.term_key is None else gap.term_key
         gaps.append(f"- 缺少 {gap.drug} {event} 的证据（{'、'.join(scope)}）。")
+        grouped: dict[tuple[str, str], list[int]] = {}
         for near in gap.near_misses:
             record = records[near.evidence_id]
             values = _dimension_values(record)
             reasons = "、".join(
                 f"{_DIMENSIONS[dim]}为{values[dim]}" for dim in near.reasons
             )
-            gaps.append(
-                f"  - {record.source_id} 的{reasons}（表中第 {row_numbers[near.evidence_id]} 行）。"
+            grouped.setdefault((record.source_id, reasons), []).append(
+                row_numbers[near.evidence_id]
             )
+        for (source_id, reasons), rows in grouped.items():
+            if len(rows) == 1:
+                row_label = f"表中第 {rows[0]} 行"
+            elif len(rows) <= 4:
+                row_label = f"表中第 {'、'.join(str(row) for row in rows)} 行"
+            else:
+                preview = "、".join(str(row) for row in rows[:3])
+                row_label = f"表中第 {preview} 等共 {len(rows)} 行"
+            gaps.append(f"  - {source_id} 的{reasons}（{row_label}）。")
 
     gap_status = (
         "登记表检索覆盖仍待核实。"

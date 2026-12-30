@@ -7,6 +7,7 @@ import {
 import { useMemo } from "react";
 
 import { cn } from "../../lib/cn.ts";
+import { extractLiteratureExcerpts } from "../../lib/evidence.ts";
 import { extractChemistryWorkspace } from "../../lib/molecules.ts";
 import type { LiveRunState } from "../../lib/streamReducer.ts";
 import type {
@@ -66,6 +67,10 @@ export function WorkspacePane({
     () => extractChemistryWorkspace(messages, analogComparisons, liveRun),
     [analogComparisons, liveRun, messages],
   );
+  const literatureCount = useMemo(
+    () => extractLiteratureExcerpts(messages, liveRun).length,
+    [liveRun, messages],
+  );
 
   const moleculeBadge =
     chemistryData.molecules.length > 0
@@ -84,7 +89,7 @@ export function WorkspacePane({
       id: "evidence",
       label: "证据溯源",
       icon: BookOpen,
-      badge: aeComparison?.records.length,
+      badge: aeComparison ? aeComparison.records.length : literatureCount || undefined,
     },
     {
       id: "molecules",
@@ -158,6 +163,7 @@ export function WorkspacePane({
           <EvidenceTab
             aeComparison={aeComparison}
             messages={messages}
+            liveRun={liveRun}
             selectedCitation={selectedCitation}
             onClearCitation={onClearCitation}
           />

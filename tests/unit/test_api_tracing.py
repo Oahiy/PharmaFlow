@@ -1,3 +1,4 @@
+import logging
 import re
 from contextlib import asynccontextmanager
 from uuid import uuid4
@@ -25,13 +26,75 @@ def no_local_credentials(monkeypatch):
         monkeypatch.delenv(name, raising=False)
 
 
-async def test_api_lifespan_rejects_missing_langfuse_keys(monkeypatch):
+@pytest.mark.parametrize("scenario", ["missing_keys", "auth_false", "auth_exception"])
+async def test_api_lifespan_degrades_when_langfuse_unavailable(
+    monkeypatch, fake_chat_model, caplog, scenario
+):
+    monkeypatch.setenv("DATABASE_URL", "postgresql://example.invalid/test")
+    monkeypatch.setenv("LLM_BASE_URL", "https://example.invalid")
+    monkeypatch.setenv("LLM_API_KEY", "offline-model-key")
+    monkeypatch.setenv("LLM_MODEL", "offline-model")
+
+    if scenario == "missing_keys":
+        monkeypatch.setattr(
+            tracing, "get_client", lambda: pytest.fail("initialized without keys")
+        )
+    else:
+        for name in tracing.LANGFUSE_KEYS:
+            monkeypatch.setenv(name, "example-key")
+
+        class BrokenClient:
+            def auth_check(self):
+                if scenario == "auth_exception":
+                    raise RuntimeError("langfuse cloud timeout")
+                return False
+
+            def flush(self):
+                pytest.fail("flush called after failed auth")
+
+        monkeypatch.setattr(tracing, "get_client", BrokenClient)
+
+    @asynccontextmanager
+    async def pool(database_url):
+        yield object()
+
+    async def checkpointer(pool):
+        return InMemorySaver()
+
+    async def store(pool):
+        return InMemoryStore()
+
+    @asynccontextmanager
+    async def tools(*, lit_env):
+        yield []
+
+    monkeypatch.setattr(persistence, "open_connection_pool", pool)
+    monkeypatch.setattr(persistence, "setup_checkpointer", checkpointer)
+    monkeypatch.setattr(persistence, "setup_store", store)
+    monkeypatch.setattr(mcp_client, "open_mcp_tools", tools)
     monkeypatch.setattr(
-        tracing, "get_client", lambda: pytest.fail("initialized without keys")
+        llm,
+        "create_llm",
+        lambda settings: fake_chat_model(responses=[AIMessage(content="降级完成")]),
     )
-    with pytest.raises(RuntimeError, match=r"LANGFUSE_PUBLIC_KEY.*LANGFUSE_SECRET_KEY"):
-        async with main.lifespan(FastAPI()):
-            pytest.fail("API startup succeeded without credentials")
+    app = FastAPI(version="test-version")
+    app.include_router(main.router)
+    app.dependency_overrides[main.claim_thread] = lambda: None
+
+    with caplog.at_level(logging.WARNING, logger=tracing.__name__):
+        async with (
+            main.lifespan(app),
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as client,
+        ):
+            assert app.state.trace_for_thread is None
+            response = await client.post(
+                f"/api/threads/{uuid4()}/runs", json={"message": "查询"}
+            )
+            assert response.status_code == 200
+            assert "降级完成" in response.text
+    assert any("关闭追踪" in record.message for record in caplog.records)
 
 
 @pytest.mark.parametrize(

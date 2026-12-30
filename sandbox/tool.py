@@ -74,7 +74,18 @@ def is_repairable_failure(message: ToolMessage) -> bool:
     )
 
 
-def create_run_python_tool(executor: PythonExecutor = execute_python) -> BaseTool:
+DEFAULT_MAX_CONCURRENCY = 2
+
+
+def create_run_python_tool(
+    executor: PythonExecutor = execute_python,
+    *,
+    max_concurrency: int = DEFAULT_MAX_CONCURRENCY,
+) -> BaseTool:
+    if max_concurrency < 1:
+        raise ValueError(f"max_concurrency 必须大于等于 1，当前为 {max_concurrency}")
+    semaphore = asyncio.Semaphore(max_concurrency)
+
     @tool(RUN_PYTHON)
     async def run_python(
         request: RunPythonRequest,
@@ -145,18 +156,19 @@ def create_run_python_tool(executor: PythonExecutor = execute_python) -> BaseToo
 
         # A disconnected stream may cancel the graph, but the Docker worker
         # must finish cleanup before the API releases the conversation lock.
-        scope = _worker_scope.get()
-        if scope is not None and scope.closing:
-            raise asyncio.CancelledError
-        worker = asyncio.create_task(asyncio.to_thread(execute_and_publish))
-        if scope is not None:
-            scope.active.add(worker)
-            worker.add_done_callback(scope.active.discard)
-        try:
-            return await asyncio.shield(worker)
-        except asyncio.CancelledError:
-            with CancelScope(shield=True):
-                await asyncio.shield(worker)
-            raise
+        async with semaphore:
+            scope = _worker_scope.get()
+            if scope is not None and scope.closing:
+                raise asyncio.CancelledError
+            worker = asyncio.create_task(asyncio.to_thread(execute_and_publish))
+            if scope is not None:
+                scope.active.add(worker)
+                worker.add_done_callback(scope.active.discard)
+            try:
+                return await asyncio.shield(worker)
+            except asyncio.CancelledError:
+                with CancelScope(shield=True):
+                    await asyncio.shield(worker)
+                raise
 
     return run_python

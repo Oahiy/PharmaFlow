@@ -201,3 +201,138 @@ def test_report_identifies_related_rows_and_summarizes_unrelated_differences():
         {pair["left_id"], pair["right_id"]}.intersection(comparison.matching_ids)
         for pair in visible
     )
+
+
+def test_report_groups_repeated_near_misses_by_source_and_reason(base_record):
+    label_rows = [
+        changed(
+            base_record,
+            source_type="label",
+            source_id="label-set-1",
+            trial_id=None,
+            trial_name=f"Table {index}",
+            phase=None,
+            indication=None,
+            affected=None,
+            sample_size=100 + index,
+            percent=20 + index,
+            arm=f"Drug (N={100 + index})",
+            term="Diarrhea",
+            severity="any_grade",
+            attribution=None,
+        )
+        for index in range(6)
+    ]
+    combo_row = changed(
+        label_rows[0],
+        combination_with=["chemotherapy"],
+        arm="Drug with Chemotherapy (N=150)",
+        sample_size=150,
+        percent=35,
+    )
+    trial_rows = [
+        changed(
+            base_record,
+            source_type="trial",
+            source_id="NCT99999999",
+            trial_id="NCT99999999",
+            trial_name=None,
+            phase=None,
+            indication=None,
+            arm=f"Cohort {index}",
+            term="Diarrhoea",
+            severity="serious",
+            attribution="all_cause",
+            affected=index + 1,
+            sample_size=100,
+            percent=None,
+        )
+        for index in range(2)
+    ]
+    query = AEQuery(
+        drugs=["sotorasib"], terms=["diarrhea"], phase="PHASE3", indication="NSCLC"
+    )
+    comparison = assess(query, [*label_rows, combo_row, *trial_rows])
+    report = "\n\n".join(render_ae_report(comparison, []))
+    missing = report.split("#### 证据缺失")[1]
+    assert (
+        "label-set-1 的分期为未报告、人群为未报告（表中第 1、2、3 等共 6 行）。"
+        in missing
+    )
+    assert (
+        "label-set-1 的用药方案为sotorasib + chemotherapy、分期为未报告、人群为未报告（表中第 7 行）。"
+        in missing
+    )
+    assert "NCT99999999 的分期为未报告、人群为未报告（表中第 8、9 行）。" in missing
+    assert len([line for line in missing.splitlines() if line.startswith("  - ")]) == 3
+
+
+def test_report_collapses_cross_trial_out_of_scope_pairs_when_primary_pairs_exist(
+    base_record,
+):
+    flaura_label = changed(
+        base_record,
+        drug="osimertinib",
+        source_type="label",
+        source_id="tagrisso-label",
+        trial_id="NCT02296125",
+        trial_name="FLAURA",
+        phase="PHASE3",
+        indication="NSCLC",
+        arm="TAGRISSO (N=279)",
+        dose=None,
+        sample_size=279,
+        term="Diarrhea",
+        severity="any_grade",
+        attribution=None,
+        affected=None,
+        percent=58,
+    )
+    other_label_tables = [
+        changed(
+            flaura_label,
+            trial_id=None,
+            trial_name=trial_name,
+            phase=None,
+            indication=None,
+            arm=f"TAGRISSO ({trial_name})",
+            sample_size=size,
+            percent=pct,
+        )
+        for trial_name, size, pct in (("LAURA", 143, 36), ("AURA3", 279, 41))
+    ]
+    flaura_trial = changed(
+        flaura_label,
+        source_type="trial",
+        source_id="NCT02296125",
+        arm="Osimertinib 80 mg (Global Cohort)",
+        dose="80 mg QD",
+        term="Diarrhoea",
+        severity="non_serious",
+        attribution="all_cause",
+        affected=167,
+        percent=None,
+    )
+    query = AEQuery(
+        drugs=["osimertinib"], terms=["diarrhea"], phase="PHASE3", indication="NSCLC"
+    )
+    comparison = assess(query, [flaura_label, *other_label_tables, flaura_trial])
+    report = "\n\n".join(render_ae_report(comparison, []))
+    differences = report.split("#### 口径不同")[1].split("#### 证据缺失")[0]
+    bullets = [line for line in differences.splitlines() if line.startswith("- ")]
+    assert len(bullets) == 2
+    assert "tagrisso-label / NCT02296125" in bullets[0]
+    assert "另有 2 对跨试验且含查询口径外记录的对比未逐条展开。" in bullets[1]
+    assert len(comparison_data(comparison)["pairs"]) == 1
+
+    # Without any primary pair, cross-trial differences involving a matching record still expand.
+    fallback = assess(query, [*other_label_tables, flaura_trial])
+    fallback_diff = (
+        "\n\n".join(render_ae_report(fallback, []))
+        .split("#### 口径不同")[1]
+        .split("#### 证据缺失")[0]
+    )
+    assert "未逐条展开" not in fallback_diff
+    assert (
+        len([line for line in fallback_diff.splitlines() if line.startswith("- ")]) == 2
+    )

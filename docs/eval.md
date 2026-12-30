@@ -795,6 +795,35 @@ Langfuse 核对了四轮的 48 条 trace。单位为每例平均秒数，各角�
 
 冻结当前抽取提示词和校验代码后，才打开 PMID:36546651 的摘要进行标注。提示词和口径校验文件的 SHA-256 前缀分别为 `179cfc179084` 和 `a277b8bae7f0`。开发检查的 6 条记录与标注一致。留出检查预期取得任意级别治疗相关事件的 16/38（42%），实际保留 0 条。模型把原文的胰腺癌细化为未明示的 PDAC，并把恰好 3 级的 6/38（16%）标为 ≥3 级，两条均被 `scope_not_verified` 拦下，退出码为 1。保留首次结果用于衡量抽取召回。
 
+## 本地自托管改造与非 KRAS 实测记录
+
+### 本地自托管开源化（Task S1–S5）
+
+项目定位调整为面向科研人员的本地自托管开源工具（用户自行配置 OpenAI 兼容 API Key），完成五项改造：
+
+1. **零摩擦启动与运行韧性（Task S1）**：`LLM_CHEAP_MODEL` 未设置时自动回退至 `LLM_MODEL`；Langfuse 在非必需模式下凭据缺失或连通失败时自动降级关闭；MCP HTTP 探活超时放宽至 10 秒并要求连续 3 次失败才判定断开；Docker 代码沙盒新增 `tmpfs` 容量上限、16 MiB `fsize` ulimit 及 `asyncio.Semaphore(2)` 并发限制，防止写满宿主机磁盘。
+2. **AE 管线去 KRAS 硬编码（Task S2）**：`drugs_in` 支持动态候选药物匹配；openFDA 透传 `brand_names` 并在说明书表格解析中映射为查询通用名；扩展常见 FDA 分级表头（如 `Grade ≥3 (%)`、`Grades 3-4 (%)`）；`scope_error` 支持 `indication="OTHER"`（当且仅当原文未命中已知四类肿瘤时通过）；`AE_LIVE_GUIDANCE` 区分在线与回放指引。
+3. **自定义语料与前端体验（Task S3）**：新增 `python -m rag.ingest` 与 `RAG_CHUNKS_PATH` 支持任意靶点构建本地 RAG 语料；Web 端新增直接粘贴 SMILES 建集弹窗、CSV 模板下载、全局 `ErrorBoundary`、通用欢迎文案与 RUO 声明。
+4. **移除废弃 Streamlit UI 与 CI 补全（Task S4）**：删除 `ui/` 及 `streamlit`/`markdown-it-py` 依赖，在 CI 中补充前端类型检查、单测与 `vite build` 流水线。
+5. **预构建镜像与发布（Task S5）**：支持 `SANDBOX_IMAGE` 环境变量、新增 GHCR 多架构镜像发布工作流（`.github/workflows/release.yml`）与 `docker-compose.release.yml`、补充 MIT `LICENSE` 与本地自托管 `README.md`。
+
+### 非 KRAS 实测验收与边界修复（Task S2.1）
+
+2026 年 12 月 29 日，在在线 `live` 模式下使用非 KRAS 用例实测：核查奥希替尼（`osimertinib`）在 EGFR 突变晚期 NSCLC III 期试验 FLAURA（`NCT02296125`）中的 `diarrhea` 和 `pneumonitis` 发生率（对照 PubMed、ClinicalTrials.gov 与 openFDA TAGRISSO 说明书 `5e81b4a7-b971-45e1-9c31-29cea8c87ce7`）。
+
+主结论准确引用了 FLAURA 论文（`PMID 29151359`、`PMID 31751012`）、说明书表 8（58% / 2.2%）与 5.1 节汇总（4%，并如实披露 `truncated: true`）、登记表 Global/China 队列数据，正确指出 `SAE ≠ CTCAE ≥3 级` 且 LAURA 的 56% 不可外推至 FLAURA，并验证了 `TAGRISSO → osimertinib` 与 `Grade ≥3 (%)` 表头解析生效。同时暴露了 4 个非内置试验场景的边界问题，已在 Task S2.1 修复并补充单测回归：
+
+1. **非内置试验缺失分期与人群元数据**：`get_trial_adverse_events` 仅投影 `NCTId,HasResults,AdverseEventsModule`（需保持既有录制 URL 哈希不变），静态 `TRIALS` 仅含 5 项 KRAS 试验，且 `ExtractedAE` 不抽取 `phase`，导致 `NCT02296125` 与说明书表 8 全部 18 行被判“分期/人群未报告、不符合查询口径”，进而触发虚假 `证据缺失` 与冗余补检。**修复**：新增 `TrialContext` 与 `discover_trials`（`agent/evidence/registry.py`、`agent/evidence/extraction.py`），从同轮成功的 `search_trials`（优先，并扩展 `POPULATIONS` 覆盖 `Carcinoma, Non-Small-Cell Lung` 等 MeSH 倒装写法，非空未知适应证标为 `OTHER`）及单 NCT 的 PubMed 文档中确定性推导 `name`、`phase`、`indication`，在同分支抽取和 `review_ae` 跨分支合并时回填既有记录缺失字段，不覆盖静态 `TRIALS` 或 PubMed 显式抽取的 `indication`。
+2. **openFDA 多试验表不可区分与 `with` 联合方案误判**：TAGRISSO 说明书包含 ADAURA、LAURA、FLAURA、FLAURA2、AURA3 等多张表，两张 `TAGRISSO (N=279)` 均显示 `未报告（未报告）`；`TAGRISSO with Pemetrexed and Platinum-based Chemotherapy (N=276)` 因 `_LABEL_N` 未匹配外层括号且 `_LABEL_COMBINATION` 仅匹配 `in combination with` 而被误归为单药。**修复**：`_LABEL_N` 匹配 `(N=...)`；新增 `_split_label_regimen` 识别 `with` / `+` / `plus` / `in combination with`（排除 `Patients treated with ...` 等非联合前缀并忽略 Placebo）；未关联静态/动态试验的表从表题提取试验缩写（如 `FLAURA2`、`AURA3`）或回退表号，已关联试验时按表题或试验上下文补齐 `indication`。
+3. **证据缺口近邻记录逐行重复刷屏**：同一来源、相同缺失维度的记录此前逐条列出（实测输出 16 条重复提示）。**修复**：`render_ae_report` 按 `(source_id, reasons)` 归并展示（1 行保持原格式，2–4 行合并列出全部行号，超过 4 行折叠为前 3 行加总行数）。
+4. **Worker 步数耗尽缺结论与口径表述精确度**：收紧 `AE_LIVE_GUIDANCE`（未知试验且限定分期/人群时提示调用 `search_trials` 或 `search_pubmed` 核实元数据，控制调用次数并预留最后一步输出结论）、`_feedback_message`（`missing_result` 返工时提示已有足够工具结果直接输出正文）与 `AE_REPORTER_PROMPT`（定义不同仅数值接近时表述为“数值接近但归类口径不同”）。
+
+同日宿主机全量复测验证：
+- 后端集成测试 `tests/integration` 53 项全部通过（39.95 秒），Docker 沙盒容器测试 `tests/docker` 6 项（含 `tmpfs` 与 `fsize` 防写满硬盘校验）全部通过。
+- 在线复测奥希替尼 FLAURA（`NCT02296125`）时，登记表 6 行与 TAGRISSO 表 8 自动补齐 `FLAURA / NCT02296125（III 期）` 与 `NSCLC` 且全部标为“符合查询口径”，其余 4 项试验分别标出 `LAURA`、`FLAURA2`、`AURA3`、`ADAURA`，表 10 联合组正确识别为 `osimertinib + pemetrexed and platinum-based chemotherapy`，证据缺失提示“现有记录覆盖查询口径”，不再出现 `missing_result` 告警。
+- 复测同时发现 `口径不同` 展开了 48 行（其中 40 行为非查询试验的说明书表与 `NCT02296125` 交叉配对）。随后在 `agent/evidence/report.py` 改为优先展开双方均符合查询口径或同试验的差异对，其余跨试验且含口径外记录的配对折叠为一行汇总提示（无高相关对时仍回退展开），并在前端为 Agent 回复气泡增加一键复制按钮、将顶栏左上角标签由 `KRAS G12C` 调整为通用的 `研发工作台`。
+- 2026 年 12 月 30 日复测又暴露出两类深层问题并完成修复：（1）大段 openFDA HTML 表格触发 `LitResearcher` 的 `react_summary` 压缩后，旧的 `Diarrhoea` 登记表结果被压丢，`Reporter` 轻信了 worker 文本并忽略 `ae_comparison.records` 中已核实的 4 条记录，且泄露了 `react_summary`/`本子任务` 并反推了分子人数——已收紧 `SUMMARY_PROMPT`、`REPORTER_PROMPT` 与 `AE_REPORTER_PROMPT` 强制以 `ae_comparison.records` 为准；（2）全面审查右侧“证据溯源”检查器后，修复了多轮追问后 `GET /api/threads/{thread_id}` 清空上一轮 `ae_comparison`/`analog_comparisons` 的问题、非 AE 文献检索轮次右侧显示空态的问题、`evidence.ts` 对 `get_label_section`/`get_trial_adverse_events`/`search_evidence` 实际返回字段不匹配导致点击 `set_id`/`NCT` 胶囊无原文摘录的问题、跨会话残留 `drugFilter` 导致表格为空的问题，以及 `done` 后会话刷新失败误清 `liveRun` 的竞态。
+
 ## 打开 Langfuse trace
 
 正式评测首先检查追踪已开启、两个 key 已填写，随后调用 `auth_check()`。退出时用同一个默认客户端 flush。API 默认也在启动时验证凭据，关闭 API 追踪可设置 `LANGFUSE_TRACING_ENABLED=false`。两者的 session 都对应 `thread_id`。

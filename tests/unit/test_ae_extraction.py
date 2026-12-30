@@ -5,6 +5,7 @@ from langchain_core.messages import AIMessage, ToolMessage
 from pydantic import ValidationError
 
 from agent.config import AgentSettings, GraphSettings, LLMSettings
+from agent.evidence.comparability import assess
 from agent.evidence.extraction import extract_batch
 from agent.evidence.models import AEQuery
 from agent.llm import create_extraction_llm
@@ -687,7 +688,7 @@ async def test_invalid_successful_tool_result_is_a_contract_error(task8_model):
         )
 
 
-def test_cheap_model_config_is_required_and_reuses_endpoint_and_key():
+def test_cheap_model_falls_back_to_main_model_and_reuses_endpoint_and_key():
     main = LLMSettings(
         base_url="https://example.invalid/v1",
         api_key="test",
@@ -699,8 +700,9 @@ def test_cheap_model_config_is_required_and_reuses_endpoint_and_key():
         "llm": main,
         "graph": GraphSettings(mode="multi"),
     }
-    with pytest.raises(ValidationError, match="LLM_CHEAP_MODEL"):
-        AgentSettings.model_validate(params)
+    fallback = AgentSettings.model_validate(params)
+    assert fallback.extraction_llm == main
+    assert fallback.extraction_llm.model == "strong"
     settings = AgentSettings.model_validate(params | {"cheap_model": "cheap"})
     extraction = settings.extraction_llm
     assert extraction.model == "cheap"
@@ -737,18 +739,10 @@ def test_extraction_thinking_uses_its_model_and_provider(
     assert create_extraction_llm(settings).extra_body == expected
 
 
-@pytest.mark.parametrize(
-    ("value", "error_type"), [(None, "string_type"), ("  ", "string_too_short")]
-)
-def test_extraction_check_names_invalid_model_variable(
-    monkeypatch, capsys, value, error_type
-):
+def test_extraction_check_names_invalid_model_variable(monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["check_ae_extraction.py"])
     monkeypatch.setattr(check_ae_extraction, "load_environment", lambda: None)
-    if value is None:
-        monkeypatch.delenv("LLM_CHEAP_MODEL", raising=False)
-    else:
-        monkeypatch.setenv("LLM_CHEAP_MODEL", value)
+    monkeypatch.setenv("LLM_CHEAP_MODEL", "  ")
 
     with pytest.raises(SystemExit) as error:
         check_ae_extraction.main()
@@ -756,7 +750,29 @@ def test_extraction_check_names_invalid_model_variable(
     assert error.value.code == 2
     diagnostic = capsys.readouterr().err
     assert "LLM_CHEAP_MODEL" in diagnostic
-    assert f"type={error_type}" in diagnostic
+    assert "type=string_too_short" in diagnostic
+
+
+@pytest.mark.parametrize("cheap_value", [None, ""])
+def test_extraction_settings_fall_back_to_main_model_when_cheap_unset(
+    monkeypatch, cheap_value
+):
+    for name, value in {
+        "LLM_BASE_URL": "https://example.invalid/v1",
+        "LLM_API_KEY": "test",
+        "LLM_MODEL": "strong",
+        "LLM_DISABLE_THINKING": "true",
+    }.items():
+        monkeypatch.setenv(name, value)
+    if cheap_value is None:
+        monkeypatch.delenv("LLM_CHEAP_MODEL", raising=False)
+    else:
+        monkeypatch.setenv("LLM_CHEAP_MODEL", cheap_value)
+    settings = LLMSettings.extraction_from_env()
+    assert settings.model == "strong"
+    assert str(settings.base_url) == "https://example.invalid/v1"
+    assert settings.api_key.get_secret_value() == "test"
+    assert settings.thinking_disabled
 
 
 def test_extraction_settings_load_the_explicit_model_from_env(monkeypatch):
@@ -773,3 +789,264 @@ def test_extraction_settings_load_the_explicit_model_from_env(monkeypatch):
     assert str(settings.base_url) == "https://example.invalid/v1"
     assert settings.api_key.get_secret_value() == "test"
     assert settings.thinking_disabled
+
+
+@pytest.mark.parametrize(
+    ("title", "expected_accepted"),
+    [
+        ("Pembrolizumab in Metastatic Melanoma (NCT01866319)", True),
+        ("Pembrolizumab in Metastatic NSCLC (NCT01866319)", False),
+    ],
+)
+async def test_other_indication_passes_only_when_known_tumors_absent(
+    task8_model, extraction_reply, title, expected_accepted
+):
+    quote = "Grade 3 or higher treatment-related adverse events occurred in 37 (13%) of 278 patients in the pembrolizumab group."
+    model = task8_model(
+        replies={
+            "AEExtractor": [
+                extraction_reply(
+                    {
+                        "drug": "pembrolizumab",
+                        "arm": "pembrolizumab group",
+                        "trial": "NCT01866319",
+                        "indication": "OTHER",
+                        "dose": None,
+                        "combination_with": [],
+                        "term": None,
+                        "severity": "grade_3_or_higher",
+                        "attribution": "treatment_related",
+                        "affected": 37,
+                        "at_risk": 278,
+                        "percent": 13,
+                        "quotes": [quote],
+                    }
+                )
+            ]
+        }
+    )
+    batch = await extract_batch(
+        [article_message("999001", title, quote)],
+        None,
+        AEQuery(drugs=["pembrolizumab"], terms=[]),
+        model,
+        {},
+    )
+    if expected_accepted:
+        (record,) = batch.records
+        assert (record.drug, record.trial_id, record.indication, record.affected) == (
+            "pembrolizumab",
+            "NCT01866319",
+            "OTHER",
+            37,
+        )
+        assert batch.discarded == []
+    else:
+        assert batch.records == []
+        (discarded,) = batch.discarded
+        assert discarded.reason == "scope_not_verified"
+        assert "indication=OTHER" in discarded.detail
+
+
+def _flaura_trial_message(nct_id="NCT02296125", drug_arm="Osimertinib 80 mg"):
+    return result_message(
+        "get_trial_adverse_events",
+        {
+            "nct_id": nct_id,
+            "category": "all",
+            "term": "Diarrhoea",
+            "has_results": True,
+            "adverse_events": {
+                "frequencyThreshold": "5",
+                "timeFrame": None,
+                "description": None,
+                "groups": {
+                    "total_count": 1,
+                    "returned_count": 1,
+                    "results": [
+                        {
+                            "nct_id": nct_id,
+                            "group_id": "EG000",
+                            "title": drug_arm,
+                            "dose": "80 mg QD",
+                            "deaths_num_affected": None,
+                            "deaths_num_at_risk": None,
+                            "serious_num_affected": 60,
+                            "serious_num_at_risk": 279,
+                            "other_num_affected": 250,
+                            "other_num_at_risk": 279,
+                        }
+                    ],
+                },
+                "serious": {
+                    "total_count": 1,
+                    "matched_count": 1,
+                    "returned_count": 1,
+                    "results": [
+                        {
+                            "nct_id": nct_id,
+                            "term": "Diarrhoea",
+                            "organ_system": "Gastrointestinal",
+                            "source_vocabulary": "MedDRA",
+                            "assessment_type": "SYSTEMATIC_ASSESSMENT",
+                            "stats": {
+                                "total_count": 1,
+                                "returned_count": 1,
+                                "results": [
+                                    {
+                                        "group_id": "EG000",
+                                        "num_affected": 3,
+                                        "num_at_risk": 279,
+                                        "num_events": 3,
+                                    }
+                                ],
+                            },
+                        }
+                    ],
+                },
+                "other": None,
+            },
+        },
+    )
+
+
+async def test_dynamic_trial_from_pubmed_enriches_trial_and_label_in_same_batch(
+    task8_model, extraction_reply
+):
+    flaura_html = (
+        "<table><caption>Table 8. Adverse Reactions Receiving TAGRISSO in FLAURA</caption>"
+        "<thead><tr><th rowspan='2'>Adverse Reaction</th>"
+        "<th colspan='2'>TAGRISSO (N=279)</th></tr>"
+        "<tr><th>All Grades (%)</th><th>Grade ≥3 (%)</th></tr></thead>"
+        "<tr><td>Diarrhea</td><td>58</td><td>2.2</td></tr></table>"
+    )
+    aura3_html = (
+        "<table><caption>Table 12. Adverse Reactions Receiving TAGRISSO in AURA3</caption>"
+        "<thead><tr><th rowspan='2'>Adverse Reaction</th>"
+        "<th colspan='2'>TAGRISSO (N=279)</th></tr>"
+        "<tr><th>All Grades (%)</th><th>Grades 3-4 (%)</th></tr></thead>"
+        "<tr><td>Diarrhea</td><td>41</td><td>1.1</td></tr></table>"
+    )
+    label_msg = result_message(
+        "get_label_section",
+        {
+            "request": {"drug": "osimertinib", "fields": ["adverse_reactions_table"]},
+            "total_count": 1,
+            "returned_count": 1,
+            "results": [
+                {
+                    "set_id": "tagrisso-set-id",
+                    "effective_time": "20260101",
+                    "brand_names": ["TAGRISSO"],
+                    "sections": {
+                        "total_count": 1,
+                        "returned_count": 1,
+                        "results": [
+                            {
+                                "status": "present",
+                                "field": "adverse_reactions_table",
+                                "set_id": "tagrisso-set-id",
+                                "content": {
+                                    "total_count": 2,
+                                    "returned_count": 2,
+                                    "results": [
+                                        {
+                                            "text": flaura_html,
+                                            "original_length": len(flaura_html),
+                                            "truncated": False,
+                                        },
+                                        {
+                                            "text": aura3_html,
+                                            "original_length": len(aura3_html),
+                                            "truncated": False,
+                                        },
+                                    ],
+                                },
+                            }
+                        ],
+                    },
+                }
+            ],
+        },
+    )
+    pubmed_msg = article_message(
+        "29151359",
+        "Osimertinib in Untreated EGFR-Mutated Advanced Non-Small-Cell Lung Cancer",
+        "In this double-blind, phase 3 trial, adverse events of grade 3 or higher were less frequent with osimertinib. "
+        "(Funded by AstraZeneca; FLAURA ClinicalTrials.gov number, NCT02296125.)",
+    )
+    query = AEQuery(
+        drugs=["osimertinib"], terms=["diarrhea"], phase="PHASE3", indication="NSCLC"
+    )
+    model = task8_model(replies={"AEExtractor": [extraction_reply()]})
+    batch = await extract_batch(
+        [_flaura_trial_message(), label_msg, pubmed_msg], None, query, model, {}
+    )
+    by_tag = {
+        (r.source_type, r.trial_name, r.severity): (r.trial_id, r.phase, r.indication)
+        for r in batch.records
+    }
+    assert by_tag == {
+        ("trial", "FLAURA", "serious"): ("NCT02296125", "PHASE3", "NSCLC"),
+        ("label", "FLAURA", "any_grade"): ("NCT02296125", "PHASE3", "NSCLC"),
+        ("label", "FLAURA", "grade_3_or_higher"): ("NCT02296125", "PHASE3", "NSCLC"),
+        ("label", "AURA3", "any_grade"): (None, None, None),
+        ("label", "AURA3", "grade_3_to_4"): (None, None, None),
+    }
+    comparison = assess(query, batch.records)
+    assert comparison.gaps == []
+    assert len(comparison.matching_ids) == 3
+
+
+async def test_search_trials_enriches_previous_batch_records_incrementally(task8_model):
+    trial_msg = _flaura_trial_message(
+        nct_id="NCT01866319", drug_arm="Pembrolizumab 10 mg/kg"
+    )
+    search_msg = result_message(
+        "search_trials",
+        {
+            "request": {"condition": "Melanoma", "drug": "pembrolizumab"},
+            "total_count": 1,
+            "returned_count": 1,
+            "results": [
+                {
+                    "nct_id": "NCT01866319",
+                    "title": "Study to Evaluate Safety and Efficacy of Pembrolizumab in Advanced Melanoma (KEYNOTE-006)",
+                    "overall_status": "COMPLETED",
+                    "conditions": {
+                        "total_count": 1,
+                        "returned_count": 1,
+                        "results": ["Melanoma"],
+                    },
+                    "interventions": None,
+                    "phases": {
+                        "total_count": 1,
+                        "returned_count": 1,
+                        "results": ["PHASE3"],
+                    },
+                }
+            ],
+        },
+    )
+    query = AEQuery(
+        drugs=["pembrolizumab"], terms=["diarrhea"], phase="PHASE3", indication="OTHER"
+    )
+    model = task8_model(replies={})
+    first = await extract_batch([trial_msg], None, query, model, {})
+    (initial,) = first.records
+    assert (initial.trial_name, initial.phase, initial.indication) == (None, None, None)
+
+    second = await extract_batch([trial_msg, search_msg], first, query, model, {})
+    (upgraded,) = second.records
+    assert (
+        upgraded.trial_id,
+        upgraded.trial_name,
+        upgraded.phase,
+        upgraded.indication,
+    ) == (
+        "NCT01866319",
+        "KEYNOTE-006",
+        "PHASE3",
+        "OTHER",
+    )
+    assert assess(query, second.records).gaps == []

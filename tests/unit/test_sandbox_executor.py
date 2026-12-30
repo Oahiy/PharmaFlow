@@ -1,9 +1,12 @@
 import ast
+import asyncio
 import logging
 import tarfile
+import threading
 from io import BytesIO
 from pathlib import Path
 from unittest.mock import Mock
+from uuid import uuid4
 
 import pytest
 from docker.errors import APIError, DockerException
@@ -17,11 +20,13 @@ from sandbox import artifacts, executor
 from sandbox.artifacts import OutputArchiveError, read_output_archive
 from sandbox.executor import (
     DatasetInputError,
+    PythonExecution,
     execute_python,
     trim_log,
     write_input_archive,
 )
 from sandbox.models import RunPythonRequest
+from sandbox.tool import create_run_python_tool
 
 
 def test_docker_test_scripts_compile_without_starting_containers():
@@ -199,6 +204,8 @@ def test_docker_lifecycle_and_stage_logging(fake_docker, caplog):
         pids_limit=64,
         cap_drop=["ALL"],
         security_opt=["no-new-privileges"],
+        tmpfs=executor.SANDBOX_TMPFS,
+        ulimits=executor.SANDBOX_ULIMITS,
     )
     assert fake_docker.create_container.call_args.args == ("pharmaflow-sandbox:1",)
     assert fake_docker.create_container.call_args.kwargs["user"] == "10001:10001"
@@ -290,3 +297,72 @@ def test_exit_race_during_timeout_kill(fake_docker, status_code, state, is_timeo
         assert exc.value is failure
     fake_docker.kill.assert_called_once_with("abc")
     fake_docker.remove_container.assert_called_once_with("abc", force=True)
+
+
+async def test_run_python_tool_caps_concurrent_sandboxes():
+    with pytest.raises(ValueError, match="max_concurrency"):
+        create_run_python_tool(max_concurrency=0)
+
+    lock = threading.Lock()
+    active = 0
+    peak = 0
+    two_running = threading.Event()
+    release = threading.Event()
+
+    def slow_executor(request, tool_call_id):
+        nonlocal active, peak
+        with lock:
+            active += 1
+            peak = max(peak, active)
+            if active == 2:
+                two_running.set()
+        release.wait(timeout=5)
+        with lock:
+            active -= 1
+        return PythonExecution(stdout=f"{tool_call_id}\n", stderr="", exit_code=0)
+
+    tool = create_run_python_tool(slow_executor, max_concurrency=2)
+    config = {
+        "configurable": {
+            "thread_id": str(uuid4()),
+            "sandbox_message_id": "msg-1",
+            "sandbox_final_repair": False,
+        }
+    }
+
+    async def invoke(index: int):
+        return await tool.ainvoke(
+            {
+                "name": tool.name,
+                "type": "tool_call",
+                "id": f"call-{index}",
+                "args": {"request": {"code": "pass", "dataset_ids": []}},
+            },
+            config=config,
+        )
+
+    tasks = [asyncio.create_task(invoke(i)) for i in range(4)]
+    assert await asyncio.to_thread(two_running.wait, 2)
+    await asyncio.sleep(0.05)
+    assert peak == 2
+    release.set()
+    results = await asyncio.gather(*tasks)
+    assert peak == 2
+    assert all(message.status == "success" for message in results)
+
+
+def test_sandbox_image_defaults_and_reads_env_override(fake_docker, monkeypatch):
+    monkeypatch.delenv("SANDBOX_IMAGE", raising=False)
+    assert executor.sandbox_image() == "pharmaflow-sandbox:1"
+
+    monkeypatch.setenv("SANDBOX_IMAGE", "   ")
+    assert executor.sandbox_image() == "pharmaflow-sandbox:1"
+
+    monkeypatch.setenv("SANDBOX_IMAGE", "ghcr.io/oahiy/pharmaflow-sandbox:v1.0.0")
+    result = execute_python(
+        RunPythonRequest(code="pass", dataset_ids=[]), "custom-image"
+    )
+    assert result.error is None
+    assert fake_docker.create_container.call_args.args == (
+        "ghcr.io/oahiy/pharmaflow-sandbox:v1.0.0",
+    )

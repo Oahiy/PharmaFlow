@@ -13,6 +13,14 @@ DEFAULT_FASTEMBED_CACHE = PROJECT_ROOT / ".cache/fastembed"
 DEFAULT_QDRANT_URL = "http://127.0.0.1:6333"
 
 
+def resolve_chunks_path(default: Path = CHUNKS_PATH) -> Path:
+    """Resolve RAG_CHUNKS_PATH relative to PROJECT_ROOT, falling back to default."""
+    raw = os.getenv("RAG_CHUNKS_PATH", "").strip()
+    if not raw:
+        return default
+    return (PROJECT_ROOT / Path(raw)).resolve()
+
+
 class RagSettings(BaseModel):
     model_config = ConfigDict(hide_input_in_errors=True, validate_default=True)
 

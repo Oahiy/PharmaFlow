@@ -20,6 +20,13 @@ from .requests import label_section_url
 SECTION_BLOCK_LIMIT = 5
 
 
+class _OpenFDAMeta(BaseModel):
+    model_config = ConfigDict(strict=True)
+
+    brand_name: list[str] | None = None
+    generic_name: list[str] | None = None
+
+
 class OpenFDALabel(BaseModel):
     """The sections supplied by openFDA before any tool truncation."""
 
@@ -27,6 +34,7 @@ class OpenFDALabel(BaseModel):
 
     set_id: NonBlank
     effective_time: str | None = Field(default=None, pattern=r"^[0-9]{8}$")
+    openfda: _OpenFDAMeta | None = None
     adverse_reactions: list[str] | None = None
     adverse_reactions_table: list[str] | None = None
     boxed_warning: list[str] | None = None
@@ -88,9 +96,18 @@ async def get_label_section(
 
     (label,) = source.results
     sections = [_section(label, field) for field in request.fields]
+    raw_brands = (
+        label.openfda.brand_name
+        if label.openfda is not None and label.openfda.brand_name is not None
+        else []
+    )
+    brand_names = list(
+        dict.fromkeys(name.strip() for name in raw_brands if name.strip())
+    )
     row = DrugLabel(
         set_id=label.set_id,
         effective_time=label.effective_time,
+        brand_names=brand_names,
         sections=ResultList[LabelSection].from_rows(
             sections, total_count=len(sections)
         ),
