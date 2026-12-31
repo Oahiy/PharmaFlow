@@ -35,11 +35,11 @@
 
 **临床安全性跨源核查与 Wilson 95% CI 森林图** —— 在线核查奥希替尼（`osimertinib`）FLAURA（`NCT02296125`）不良事件口径，自动折叠跨试验非查询配对，右侧联动展示森林图与原文溯源：
 
-![临床安全性跨源核查与 Wilson 95% 置信区间森林图](docs/assets/workbench-evidence.jpg)
+![临床安全性跨源核查与 Wilson 95% 置信区间森林图](docs/assets/workbench-evidence.png)
 
 **人机协同（HITL）分子降 LogP 改造审批台** —— 工作流在 `approve_analogs` 节点挂起，并列展示母核 2D 结构、6 维理化性质雷达图与差异官能团高亮类似物清单，支持实时编辑预检：
 
-![人机协同分子降 LogP 改造审批台](docs/assets/workbench-hitl.jpg)
+![人机协同分子降 LogP 改造审批台](docs/assets/workbench-hitl.png)
 
 ---
 
