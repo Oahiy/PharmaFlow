@@ -16,6 +16,8 @@ from langchain_core.messages import (
 from langchain_core.runnables import RunnableConfig
 from pydantic import JsonValue
 
+from rag.label_tables import parse_label_tables
+
 from .references import history_ids, structured_result
 from .skills import SKILL_TOOL_NAMES
 from .state import ChatMessage, DialogueHistory, HistorySummary
@@ -87,11 +89,69 @@ def _trim_fields(value: JsonValue) -> JsonValue:
     return value
 
 
+def _compact_label_html(html: str) -> str:
+    tables = parse_label_tables(html)
+    if not tables:
+        return html
+    rendered = []
+    for table in tables:
+        lines = []
+        if table.caption is not None:
+            lines.append(table.caption)
+        lines.extend(table.headers)
+        lines.extend(table.rows)
+        rendered.append("\n".join(lines))
+    return "\n\n".join(rendered)
+
+
+def _compact_label_payload(payload: JsonValue) -> JsonValue:
+    if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
+        return payload
+    labels = []
+    for label in payload["results"]:
+        if not isinstance(label, dict):
+            labels.append(label)
+            continue
+        sections_box = label.get("sections")
+        if not isinstance(sections_box, dict) or not isinstance(
+            sections_box.get("results"), list
+        ):
+            labels.append(label)
+            continue
+        sections = []
+        for section in sections_box["results"]:
+            if (
+                isinstance(section, dict)
+                and section.get("field") == "adverse_reactions_table"
+                and section.get("status") == "present"
+                and isinstance(content_box := section.get("content"), dict)
+                and isinstance(content_box.get("results"), list)
+            ):
+                blocks = [
+                    {**block, "text": _compact_label_html(block["text"])}
+                    if isinstance(block, dict) and isinstance(block.get("text"), str)
+                    else block
+                    for block in content_box["results"]
+                ]
+                sections.append(
+                    {**section, "content": {**content_box, "results": blocks}}
+                )
+            else:
+                sections.append(section)
+        labels.append({**label, "sections": {**sections_box, "results": sections}})
+    return {**payload, "results": labels}
+
+
 def _tool_content(message: ToolMessage, *, trim: bool) -> JsonValue:
     payload = structured_result(message)
     if payload is None:
         return message.content
-    return _trim_fields(payload) if trim else payload
+    if not trim:
+        return payload
+    trimmed = _trim_fields(payload)
+    if message.name == "get_label_section":
+        return _compact_label_payload(trimmed)
+    return trimmed
 
 
 def message_data(message: ChatMessage, *, trim: bool) -> dict[str, JsonValue]:

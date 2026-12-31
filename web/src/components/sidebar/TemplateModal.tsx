@@ -18,8 +18,8 @@ export function TemplateModal({
   onClose,
   onSave,
 }: TemplateModalProps) {
-  const [target, setTarget] = useState(initial?.target ?? "KRAS G12C");
-  const [maxMw, setMaxMw] = useState(String(initial?.thresholds.max_mw ?? 620));
+  const [target, setTarget] = useState(initial?.target ?? "");
+  const [maxMw, setMaxMw] = useState(String(initial?.thresholds.max_mw ?? 500));
   const [maxLogp, setMaxLogp] = useState(
     String(initial?.thresholds.max_logp ?? 5),
   );
@@ -30,10 +30,10 @@ export function TemplateModal({
     String(initial?.thresholds.max_hba ?? 10),
   );
   const [maxViolations, setMaxViolations] = useState(
-    String(initial?.thresholds.max_violations ?? 1),
+    String(initial?.thresholds.max_violations ?? 0),
   );
   const [termsText, setTermsText] = useState(
-    initial?.search_terms.join("\n") ?? "KRAS G12C\nNSCLC",
+    initial?.search_terms.join("\n") ?? "",
   );
   const [localError, setLocalError] = useState<string | null>(null);
 
@@ -135,7 +135,7 @@ export function TemplateModal({
               value={target}
               disabled={initial !== null}
               onChange={(e) => setTarget(e.target.value)}
-              placeholder="例如 KRAS G12C"
+              placeholder="例如 EGFR / KRAS G12C"
               className={`${inputClass} font-mono disabled:opacity-65`}
             />
           </div>
@@ -215,6 +215,7 @@ export function TemplateModal({
               rows={3}
               value={termsText}
               onChange={(e) => setTermsText(e.target.value)}
+              placeholder={"每行一个检索关键词，例如：\nEGFR\nFLAURA\nNSCLC"}
               className="w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] p-3 text-xs text-[var(--text-primary)] outline-none transition focus:border-[var(--accent)] focus:bg-[var(--bg-surface)] focus:ring-3 focus:ring-[var(--accent)]/15"
             />
           </div>

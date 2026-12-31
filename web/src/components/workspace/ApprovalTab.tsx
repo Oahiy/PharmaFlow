@@ -53,7 +53,7 @@ export function ApprovalTab({
 
   const [saveTemplate, setSaveTemplate] = useState(false);
   const [templateExpanded, setTemplateExpanded] = useState(false);
-  const [target, setTarget] = useState("KRAS G12C");
+  const [target, setTarget] = useState("");
   const [maxMw, setMaxMw] = useState("500");
   const [maxLogp, setMaxLogp] = useState("5");
   const [maxHbd, setMaxHbd] = useState("5");

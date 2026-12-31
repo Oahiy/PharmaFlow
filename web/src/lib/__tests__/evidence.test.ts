@@ -6,6 +6,7 @@ import {
   extractLiteratureExcerpts,
   findCitationProvenance,
   highlightQuoteNumbers,
+  partitionComparabilityPairs,
 } from "../evidence.ts";
 import { createInitialLiveRun } from "../streamReducer.ts";
 import type { AEComparisonPayload, HistoryMessage } from "../../types/api.ts";
@@ -328,5 +329,71 @@ describe("findCitationProvenance", () => {
     assert.ok(trialProv.toolExcerpts[0].text.includes("74/279"));
     assert.ok(trialProv.toolExcerpts[0].text.includes("3/279"));
     assert.ok(trialProv.toolExcerpts[1].text.includes("PHASE3"));
+  });
+});
+
+describe("partitionComparabilityPairs", () => {
+  it("keeps conflicts and primary pairs visible while folding cross-trial out-of-scope pairs", () => {
+    const partitioned = partitionComparabilityPairs({
+      matching_ids: ["in-1", "in-2"],
+      pairs: [
+        {
+          drug: "osimertinib",
+          term_key: "diarrhea",
+          left_id: "in-1",
+          right_id: "in-2",
+          reasons: ["dose", "severity", "attribution"],
+          intervals_overlap: true,
+          verdict: "not_comparable",
+        },
+        {
+          drug: "osimertinib",
+          term_key: "diarrhea",
+          left_id: "out-1",
+          right_id: "in-2",
+          reasons: ["dose", "trial", "phase", "indication", "severity", "attribution"],
+          intervals_overlap: false,
+          verdict: "not_comparable",
+        },
+        {
+          drug: "osimertinib",
+          term_key: "diarrhea",
+          left_id: "out-1",
+          right_id: "out-2",
+          reasons: ["trial"],
+          intervals_overlap: true,
+          verdict: "not_comparable",
+        },
+        {
+          drug: "osimertinib",
+          term_key: "diarrhea",
+          left_id: "in-1",
+          right_id: "in-3",
+          reasons: [],
+          intervals_overlap: false,
+          verdict: "conflict",
+        },
+      ],
+    });
+    assert.equal(partitioned.conflicts.length, 1);
+    assert.equal(partitioned.primaryDifferences.length, 1);
+    assert.equal(partitioned.secondaryDifferences.length, 2);
+
+    const fallback = partitionComparabilityPairs({
+      matching_ids: ["in-2"],
+      pairs: [
+        {
+          drug: "osimertinib",
+          term_key: "diarrhea",
+          left_id: "out-1",
+          right_id: "in-2",
+          reasons: ["trial", "phase"],
+          intervals_overlap: false,
+          verdict: "not_comparable",
+        },
+      ],
+    });
+    assert.equal(fallback.primaryDifferences.length, 1);
+    assert.equal(fallback.secondaryDifferences.length, 0);
   });
 });

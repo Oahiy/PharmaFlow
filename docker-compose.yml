@@ -38,6 +38,8 @@ services:
       FASTEMBED_CACHE_PATH: /opt/fastembed_cache
       NCBI_API_KEY: ${NCBI_API_KEY:-}
       RAG_CHUNKS_PATH: ${RAG_CHUNKS_PATH:-}
+    volumes:
+      - ./data/corpus:/app/data/corpus:ro
     depends_on:
       qdrant:
         condition: service_healthy

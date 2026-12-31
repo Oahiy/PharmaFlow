@@ -6,6 +6,7 @@ import type {
   DiscardReason,
   HistoryMessage,
   Indication,
+  PairFinding,
   Phase,
   Severity,
   SourceType,
@@ -649,4 +650,67 @@ export function findCitationProvenance(
     (excerpt) => citationMatchesExcerpt(citationId, excerpt),
   );
   return { citationId, aeRecords, toolExcerpts };
+}
+
+export interface PartitionedPairs {
+  conflicts: PairFinding[];
+  primaryDifferences: PairFinding[];
+  secondaryDifferences: PairFinding[];
+  consistent: PairFinding[];
+}
+
+function isPrimaryDifference(
+  pair: PairFinding,
+  matchingIds: Set<string>,
+): boolean {
+  const leftIn = matchingIds.has(pair.left_id);
+  const rightIn = matchingIds.has(pair.right_id);
+  return (
+    (leftIn && rightIn) ||
+    ((leftIn || rightIn) && !pair.reasons.includes("trial"))
+  );
+}
+
+/**
+ * Partition pairwise AE findings so the UI expands conflicts and primary
+ * in-scope / same-trial differences first while folding secondary cross-trial
+ * or out-of-scope pairs behind a toggle.
+ */
+export function partitionComparabilityPairs(
+  comparison: Pick<AEComparisonPayload, "pairs" | "matching_ids">,
+): PartitionedPairs {
+  const matchingIds = new Set(comparison.matching_ids);
+  const conflicts: PairFinding[] = [];
+  const consistent: PairFinding[] = [];
+  const nonComparable: PairFinding[] = [];
+
+  for (const pair of comparison.pairs) {
+    if (pair.verdict === "conflict") {
+      conflicts.push(pair);
+    } else if (pair.verdict === "consistent") {
+      consistent.push(pair);
+    } else {
+      nonComparable.push(pair);
+    }
+  }
+
+  const hasPrimary = nonComparable.some((pair) =>
+    isPrimaryDifference(pair, matchingIds),
+  );
+  const primaryDifferences: PairFinding[] = [];
+  const secondaryDifferences: PairFinding[] = [];
+
+  for (const pair of nonComparable) {
+    const leftIn = matchingIds.has(pair.left_id);
+    const rightIn = matchingIds.has(pair.right_id);
+    if (!leftIn && !rightIn) {
+      secondaryDifferences.push(pair);
+    } else if (hasPrimary && !isPrimaryDifference(pair, matchingIds)) {
+      secondaryDifferences.push(pair);
+    } else {
+      primaryDifferences.push(pair);
+    }
+  }
+
+  return { conflicts, primaryDifferences, secondaryDifferences, consistent };
 }

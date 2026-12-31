@@ -23,6 +23,7 @@ import {
   findCitationProvenance,
   highlightQuoteNumbers,
   INDICATION_LABELS,
+  partitionComparabilityPairs,
   PHASE_LABELS,
   SEVERITY_LABELS,
   SOURCE_TYPE_LABELS,
@@ -118,6 +119,7 @@ export function EvidenceTab({
   const [drugFilter, setDrugFilter] = useState<string>("all");
   const [inScopeOnly, setInScopeOnly] = useState(false);
   const [sourcesExpanded, setSourcesExpanded] = useState(false);
+  const [secondaryPairsExpanded, setSecondaryPairsExpanded] = useState(false);
 
   const literatureExcerpts = useMemo(
     () => extractLiteratureExcerpts(messages, liveRun),
@@ -185,15 +187,30 @@ export function EvidenceTab({
   const inspectedRecord =
     selectedRecordId !== null ? recordById.get(selectedRecordId) ?? null : null;
 
-  const conflictPairs = (aeComparison?.pairs ?? []).filter(
-    (pair) => pair.verdict === "conflict",
+  const partitionedPairs = useMemo(
+    () =>
+      aeComparison === null
+        ? {
+            conflicts: [],
+            primaryDifferences: [],
+            secondaryDifferences: [],
+            consistent: [],
+          }
+        : partitionComparabilityPairs(aeComparison),
+    [aeComparison],
   );
-  const nonComparablePairs = (aeComparison?.pairs ?? []).filter(
-    (pair) => pair.verdict === "not_comparable",
-  );
-  const consistentPairs = (aeComparison?.pairs ?? []).filter(
-    (pair) => pair.verdict === "consistent",
-  );
+  const conflictPairs = partitionedPairs.conflicts;
+  const nonComparablePairs = [
+    ...partitionedPairs.primaryDifferences,
+    ...partitionedPairs.secondaryDifferences,
+  ];
+  const consistentPairs = partitionedPairs.consistent;
+  const visiblePairs = [
+    ...conflictPairs,
+    ...partitionedPairs.primaryDifferences,
+    ...(secondaryPairsExpanded ? partitionedPairs.secondaryDifferences : []),
+    ...consistentPairs,
+  ];
 
   return (
     <div className="space-y-3 px-3.5 pb-4 pt-1.5">
@@ -558,79 +575,103 @@ export function EvidenceTab({
                 </span>
               </div>
 
-              {[...conflictPairs, ...nonComparablePairs, ...consistentPairs].map(
-                (pair, idx) => {
-                  const left = recordById.get(pair.left_id);
-                  const right = recordById.get(pair.right_id);
-                  if (!left || !right) {
-                    return null;
-                  }
-                  const isConflict = pair.verdict === "conflict";
-                  const isConsistent = pair.verdict === "consistent";
+              {visiblePairs.map((pair, idx) => {
+                const left = recordById.get(pair.left_id);
+                const right = recordById.get(pair.right_id);
+                if (!left || !right) {
+                  return null;
+                }
+                const isConflict = pair.verdict === "conflict";
+                const isConsistent = pair.verdict === "consistent";
 
-                  return (
-                    <div
-                      key={`${pair.left_id}-${pair.right_id}-${idx}`}
-                      className={cn(
-                        "rounded-2xl border p-3 text-[11px]",
-                        isConflict
-                          ? "border-[var(--danger-vivid)]/30 bg-[var(--danger-soft)]"
-                          : isConsistent
-                            ? "border-[var(--chem-vivid)]/25 bg-[var(--chem-soft)]"
-                            : "apple-card",
-                      )}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
-                          {isConflict ? (
-                            <ShieldAlert className="h-3.5 w-3.5 text-[var(--danger-vivid)]" />
-                          ) : isConsistent ? (
-                            <CheckCircle2 className="h-3.5 w-3.5 text-[var(--chem-vivid)]" />
-                          ) : (
-                            <AlertTriangle className="h-3.5 w-3.5 text-[var(--warn-vivid)]" />
-                          )}
-                          <span>
-                            {pair.drug} · {pair.term_key ?? "汇总"}
-                          </span>
-                        </div>
-                        <span
-                          className={cn(
-                            "rounded-full px-2 py-0.25 text-[10px] font-medium",
-                            isConflict
-                              ? "bg-[var(--danger-vivid)] text-white"
-                              : isConsistent
-                                ? "bg-[var(--chem)] text-white"
-                                : "bg-[var(--warn-soft)] text-[var(--warn)]",
-                          )}
-                        >
-                          {isConflict
-                            ? "同口径区间冲突"
-                            : isConsistent
-                              ? "同口径一致"
-                              : "口径不可比"}
+                return (
+                  <div
+                    key={`${pair.left_id}-${pair.right_id}-${idx}`}
+                    className={cn(
+                      "rounded-2xl border p-3 text-[11px]",
+                      isConflict
+                        ? "border-[var(--danger-vivid)]/30 bg-[var(--danger-soft)]"
+                        : isConsistent
+                          ? "border-[var(--chem-vivid)]/25 bg-[var(--chem-soft)]"
+                          : "apple-card",
+                    )}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
+                        {isConflict ? (
+                          <ShieldAlert className="h-3.5 w-3.5 text-[var(--danger-vivid)]" />
+                        ) : isConsistent ? (
+                          <CheckCircle2 className="h-3.5 w-3.5 text-[var(--chem-vivid)]" />
+                        ) : (
+                          <AlertTriangle className="h-3.5 w-3.5 text-[var(--warn-vivid)]" />
+                        )}
+                        <span>
+                          {pair.drug} · {pair.term_key ?? "汇总"}
                         </span>
                       </div>
-
-                      <div className="tabular-nums mt-1 font-mono text-[10px] text-[var(--text-secondary)]">
-                        {left.source_id} ({(left.rate * 100).toFixed(1)}%) vs{" "}
-                        {right.source_id} ({(right.rate * 100).toFixed(1)}%)
-                      </div>
-
-                      {pair.reasons.length > 0 && (
-                        <div className="mt-1.5 flex flex-wrap gap-1">
-                          {pair.reasons.map((dim) => (
-                            <span
-                              key={dim}
-                              className="rounded-md bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--text-secondary)]"
-                            >
-                              差异：{DIMENSION_LABELS[dim]}
-                            </span>
-                          ))}
-                        </div>
-                      )}
+                      <span
+                        className={cn(
+                          "rounded-full px-2 py-0.25 text-[10px] font-medium",
+                          isConflict
+                            ? "bg-[var(--danger-vivid)] text-white"
+                            : isConsistent
+                              ? "bg-[var(--chem)] text-white"
+                              : "bg-[var(--warn-soft)] text-[var(--warn)]",
+                        )}
+                      >
+                        {isConflict
+                          ? "同口径区间冲突"
+                          : isConsistent
+                            ? "同口径一致"
+                            : "口径不可比"}
+                      </span>
                     </div>
-                  );
-                },
+
+                    <div className="tabular-nums mt-1 font-mono text-[10px] text-[var(--text-secondary)]">
+                      {left.source_id} ({(left.rate * 100).toFixed(1)}%) vs{" "}
+                      {right.source_id} ({(right.rate * 100).toFixed(1)}%)
+                    </div>
+
+                    {pair.reasons.length > 0 && (
+                      <div className="mt-1.5 flex flex-wrap gap-1">
+                        {pair.reasons.map((dim) => (
+                          <span
+                            key={dim}
+                            className="rounded-md bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--text-secondary)]"
+                          >
+                            差异：{DIMENSION_LABELS[dim]}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+
+              {partitionedPairs.secondaryDifferences.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setSecondaryPairsExpanded((v) => !v)}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)]/65 px-3 py-2 text-[11px] font-medium text-[var(--text-secondary)] transition hover:border-[var(--accent)]/40 hover:text-[var(--text-primary)]"
+                >
+                  {secondaryPairsExpanded ? (
+                    <>
+                      <ChevronDown className="h-3.5 w-3.5" />
+                      <span>
+                        收起其余 {partitionedPairs.secondaryDifferences.length}{" "}
+                        对跨试验或口径外配对
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <ChevronRight className="h-3.5 w-3.5" />
+                      <span>
+                        展开其余 {partitionedPairs.secondaryDifferences.length}{" "}
+                        对跨试验或口径外配对
+                      </span>
+                    </>
+                  )}
+                </button>
               )}
             </div>
           )}

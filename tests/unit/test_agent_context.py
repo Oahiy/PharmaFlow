@@ -373,3 +373,38 @@ async def test_history_under_budget_never_invokes_summary_model(task8_model):
     assert prepared.messages == messages
     assert prepared.summary is None
     assert cheap.received == {}
+
+
+@pytest.mark.parametrize("trim", [False, True])
+async def test_label_table_html_is_compacted_only_in_trimmed_model_projection(
+    replayed_tool_message, trim
+):
+    from agent.context import tool_data_message
+
+    original = await replayed_tool_message(
+        "get_label_section", drug="adagrasib", fields=["adverse_reactions_table"]
+    )
+    raw_html = original.artifact["structured_content"]["results"][0]["sections"][
+        "results"
+    ][0]["content"]["results"][0]["text"]
+    assert "<table" in raw_html
+
+    projected = tool_data_message(original, trim=trim)
+    block = payload(projected, "tool_result")["content"]
+    projected_text = block["results"][0]["sections"]["results"][0]["content"][
+        "results"
+    ][0]["text"]
+
+    # Raw artifact must stay intact for deterministic label parsing.
+    assert (
+        original.artifact["structured_content"]["results"][0]["sections"]["results"][0][
+            "content"
+        ]["results"][0]["text"]
+        == raw_html
+    )
+    if trim:
+        assert "<table" not in projected_text and "<td" not in projected_text
+        assert "Table 3:" in projected_text and "Diarrhea" in projected_text
+        assert len(projected_text) < len(raw_html) * 0.4
+    else:
+        assert projected_text == raw_html

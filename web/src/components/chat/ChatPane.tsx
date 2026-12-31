@@ -52,13 +52,13 @@ interface ChatPaneProps {
 
 const EXAMPLE_PROMPTS = [
   {
-    title: "临床安全性跨源核查",
-    subtitle: "对比 CodeBreaK 200 与 KRYSTAL-12 ≥3 级 TRAE 口径与登记表差异",
+    title: "临床安全性跨源核查（在线）",
+    subtitle: "跨 PubMed、ClinicalTrials.gov 与 openFDA 核查奥希替尼 FLAURA 不良事件口径",
     icon: BookOpen,
     accentClass: "bg-[var(--accent-soft)] text-[var(--accent)]",
     datasetId: null,
     prompt:
-      "核查 sotorasib 和 adagrasib 在 NSCLC 三期试验中 ≥3 级治疗相关不良事件的汇总。请在本地证据库查询 CodeBreaK 200 和 KRYSTAL-12 论文，并核对 KRYSTAL-12 登记表 NCT04685135 的严重事件汇总。分开列出两项试验的分子、分母、比例和出处，说明跨试验比较的局限。",
+      "核查奥希替尼（osimertinib）在 EGFR 突变晚期 NSCLC 三期试验 FLAURA（NCT02296125）中的腹泻（diarrhea）和肺炎（pneumonitis）不良事件发生率，对比 PubMed 论文摘要、ClinicalTrials.gov 登记表和 openFDA 说明书分级表的数据口径与差异。",
   },
   {
     title: "类药性筛选与沙盒出图",

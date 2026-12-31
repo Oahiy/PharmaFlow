@@ -104,7 +104,7 @@ lit-mcp 在同一个工作线程顺序从缓存加载 dense、BM25 和重排模�
 
 ```sh
 uv run python -m rag.ingest \
-  --query '"EGFR"[Title/Abstract] AND "osimertinib"[Title/Abstract]' \
+  --pubmed-query '"EGFR"[Title/Abstract] AND "osimertinib"[Title/Abstract]' \
   --drug osimertinib \
   --nct NCT02296125 \
   --output data/corpus/egfr_chunks.jsonl
